@@ -27,7 +27,7 @@ test('no key and invalid audio never call paid upstream', async () => {
 test('model output is allowlisted, nutrition discarded, and requests throttled', async () => {
   let calls = 0;
   const service = createVoiceService({ apiKey: 'mock', recipes: [{ id: 'apple', name: 'Apple' }], fetchImpl: async (_url, options) => {
-    calls++; assert.equal(JSON.parse(options.body).model, 'gpt-4.1');
+    calls++; assert.equal(JSON.parse(options.body).model, 'gpt-6.3-astra');
     return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ intent: 'food', recipeId: 'fake-id', foodName: 'apple', servings: 100, meal: 'fake', calories: 100 }) } }] }) };
   } });
   const result = await service.process({ transcript: 'apple' });

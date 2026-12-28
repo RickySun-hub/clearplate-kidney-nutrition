@@ -12,7 +12,7 @@ import MealMomentFields from './MealMomentFields';
 import RecipePortionEditor from './RecipePortionEditor';
 import './mealRecording.css';
 
-export default function AddMealModal({ open, recipes, recipeDetails = defaultDetails, initialRecipeId, initialMeal, saveError, onClose, onAdd }) {
+export default function AddMealModal({ recipes, recipeDetails = defaultDetails, initialRecipeId, initialMeal, saveError, onClose, onAdd }) {
   const [search, setSearch] = useState('');
   const [step, setStep] = useState(1);
   const [selected, setSelected] = useState({});
@@ -21,21 +21,19 @@ export default function AddMealModal({ open, recipes, recipeDetails = defaultDet
   const [pending, setPending] = useState(false);
   const lock = useRef(false);
   const close = useCallback(() => { if (!lock.current) onClose(); }, [onClose]);
-  const dialog = useDialogFocus(open, close);
+  const dialog = useDialogFocus(true, close);
   const makeSelection = useCallback(recipe => ({ servings: 1, food: recipeRecordingBase(recipe, recipeDetails[recipe.id], recipeAudits[recipe.id], usdaFoods) }), [recipeDetails]);
   useEffect(() => {
-    if (!open) return;
     const time = new Date().toTimeString().slice(0, 5);
     setMoment({ date: localDateKey(), time, meal: initialMeal || suggestedMeal(time), mealManuallyChosen: Boolean(initialMeal) });
     const recipe = recipes.find(item => item.id === initialRecipeId);
     setSelected(recipe ? { [recipe.id]: makeSelection(recipe) } : {});
     setSearch(''); setStep(recipe ? 2 : 1); setError('');
-  }, [open, initialRecipeId, initialMeal]);
+  }, [initialRecipeId, initialMeal]);
   const results = useMemo(() => recipes.filter(recipe => recipe.name.toLowerCase().includes(search.trim().toLowerCase())), [recipes, search]);
   const selectedEntries = Object.entries(selected);
   const update = (id, patch) => setSelected(current => ({ ...current, [id]: { ...current[id], ...patch } }));
   const validPortions = selectedEntries.length > 0 && selectedEntries.every(([, item]) => Number.isFinite(Number(item.servings)) && Number(item.servings) > 0 && Number(item.servings) <= 1000);
-  if (!open) return null;
   const save = async () => {
     if (lock.current) return;
     try {

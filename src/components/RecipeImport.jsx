@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { buildImportedRecipe, parseRecipeSource, validateRecipeDraft, validateSourceUrl } from '../utils/recipeImport.js';
 import './recipe-import.css';
-export default function RecipeImport({ onImport, onClose }) {
+export default function RecipeImport({ onImport, onClose, localPreview = false, separateLibrary = false }) {
   const [url,setUrl] = useState('');
   const [name,setName] = useState('');
   const [servings,setServings] = useState('');
@@ -38,7 +38,7 @@ export default function RecipeImport({ onImport, onClose }) {
       const imported=buildImportedRecipe({sourceUrl:url,name,servings,ingredients:ingredients.split(/\r?\n/).filter((line)=>line.trim()),steps:steps.split(/\r?\n/).filter((line)=>line.trim()),sourceYield});
       const result=await onImport?.(imported);
       if (result === false) throw new Error('The recipe could not be saved. Please try again.');
-      setMessage('Recipe saved locally. Nutrition remains unknown.');
+      setMessage('Recipe saved. Nutrition remains unknown.');
       onClose?.();
     } catch (error) { setMessage(error.message || 'Recipe could not be saved.'); }
     finally { pending.current=false; setBusy(false); }
@@ -57,7 +57,10 @@ export default function RecipeImport({ onImport, onClose }) {
       <label>Ingredients · one ingredient per line<textarea required value={ingredients} onChange={edit(setIngredients)} /></label>
       <label>Instructions · one step per line<textarea required value={steps} onChange={edit(setSteps)} /></label>
       <label className="recipe-import-confirm"><input type="checkbox" checked={confirmed} onChange={(event)=>setConfirmed(event.target.checked)} />I checked the source, quantities and original serving count.</label>
-      <button disabled={busy || !confirmed || !onImport} type="submit">Save recipe locally</button>
+      <p className="field-note">{localPreview ? 'This preview stores recipes on this device.' : separateLibrary
+        ? 'The recipe and source link are saved to your private account library. A connected dietitian can see meals you log from it.'
+        : 'The recipe, ingredients, steps and source link are saved with your account record. A dietitian with access to that record can also receive these details.'}</p>
+      <button disabled={busy || !confirmed || !onImport} type="submit">{localPreview ? 'Save in this preview' : 'Save recipe to my account'}</button>
     </form>
     {message && <p role="status" aria-live="polite">{message}</p>}
   </section>;

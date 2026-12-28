@@ -1,4 +1,5 @@
 import { MEALS, validConversation } from './mealConversation.js';
+import { nextSortOrder } from './meals.js';
 import { NUTRIENT_KEYS } from './nutrientCatalog.js';
 const clean = value => String(value || '').trim().replace(/\s+/g,' ');
 const normalized = value => clean(value).toLowerCase().replace(/[.,!?，。！’']/g,'');
@@ -56,16 +57,32 @@ export function createMealTools({getTurns,onSave,onDraft=()=>{},onSaved=()=>{},r
     queue=result;calls.set(callId,result);return result;
   }};
 }
+function matchedPortion(source, food) {
+  if (!source) return {
+    servings: 1,
+    customFood: { name: `${food.name} — ${food.portion}`, ...Object.fromEntries(NUTRIENT_KEYS.map(key => [key, null])),
+      grams: null, method: 'unmeasured', methodLabel: 'Voice-confirmed food · nutrition unknown', servingDescription: food.portion },
+  };
+  const { previousRecipePortion: portion, ...snapshot } = structuredClone(source);
+  if (portion) snapshot.servingDescription = portion.description;
+  return {
+    servings: portion?.servings ?? 1,
+    ...(portion?.recipeId ? { recipeId: portion.recipeId } : {}),
+    customFood: { ...snapshot, reportedPortion: food.portion, matchConfirmed: true },
+  };
+}
+
 export function appendVoiceMeal(entries,batch,date,now=new Date().toISOString()) {
   const draft=mealDraft(batch);
   if(typeof batch.id!=='string'||!batch.id||!validConversation(batch.conversation))throw Error('Invalid confirmed meal.');
   const prefix=`voice-${batch.id}-`;
   if(entries.some(e=>e.id?.startsWith(prefix)))return entries;
+  const firstOrder = nextSortOrder(entries, date, draft.meal);
   return [...entries,...draft.foods.map((food,index)=>({
-    id:prefix+index,recordedAt:now,confirmedAt:now,date,source:'custom',servings:1,meal:draft.meal,
+    id:prefix+index,recordedAt:now,confirmedAt:now,date,source:'custom',meal:draft.meal,
     time:draft.time||new Date(now).toTimeString().slice(0,5),timeSource:draft.time?'user-recorded':'recording-time',
-    sortOrder:Math.max(-1,...entries.filter(e=>e.date===date&&e.meal===draft.meal).map(e=>Number.isFinite(e.sortOrder)?e.sortOrder:-1))+1+index,
-    customFood:batch.foods[index].matchedFood ? {...structuredClone(batch.foods[index].matchedFood),reportedPortion:food.portion,matchConfirmed:true} : {name:`${food.name} — ${food.portion}`,...Object.fromEntries(NUTRIENT_KEYS.map(key=>[key,null])),grams:null,method:'unmeasured',methodLabel:'Voice-confirmed food · nutrition unknown',servingDescription:food.portion},
+    sortOrder:firstOrder+index,
+    ...matchedPortion(batch.foods[index].matchedFood, food),
     inputMethod:'voice-conversation',conversation:batch.conversation,
   }))];
 }

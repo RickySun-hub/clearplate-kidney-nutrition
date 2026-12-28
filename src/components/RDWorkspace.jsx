@@ -26,7 +26,11 @@ export default function RDWorkspace({ client, account, onSignOut, busy, accountM
   const patients = filterPatients(directory, search, status);
   const waiting = directory.filter(patient => patient.noRecord).length;
   const pending = pendingInvitations(state.invitations, account.id).length;
-  const go = next => { controller.current?.close(); setPage(next); };
+  const go = next => {
+    controller.current?.close();
+    setPage(next);
+    if (next === 'patients') void controller.current?.refresh();
+  };
   const record = state.record;
   return <main className="rd-workbench">
     <header className="rd-workbench-bar"><a href="#rd-signin" onClick={e => { e.preventDefault(); go('patients'); }} className="rd-wordmark">Nepholio <span>Dietitian workspace</span></a><details className="rd-account-menu"><summary>Account</summary><div><strong>{account.email || account.phone || 'Signed in'}</strong><label>Account ID<input readOnly value={account.id} /></label><p>{demo ? 'Demo account · fictional data only.' : 'Patient consent controls access to each file.'}</p><button onClick={onSignOut} disabled={busy}>Sign out</button></div></details></header>
@@ -37,7 +41,7 @@ export default function RDWorkspace({ client, account, onSignOut, busy, accountM
       : state.selectedId ? state.opening ? <section className="rd-empty" aria-busy="true"><button className="rd-back" onClick={() => controller.current?.close()}><ArrowLeft size={17} />Patients</button><p role="status">Opening patient file…</p></section>
       : record && <RDDashboard key={state.selectedId} entries={record.entries} profile={record.profile} dayRecords={record.dayRecords} recipesById={Object.fromEntries([...baseRecipes, ...(record.customRecipes || [])].map(r => [r.id, r]))} sharedIdentity={state.selectedId} updatedAt={state.updatedAt} onBack={() => controller.current?.close()} />
       : <section className="rd-directory-page" aria-labelledby="rd-directory-title">
-        <div className="rd-directory-title"><div><h1 id="rd-directory-title">Patients</h1><p>Open a shared record to review its food log.</p></div><button className="secondary-button" disabled={demo} onClick={() => go('invite')}><UserPlus size={17} />Invite patient</button></div>
+        <div className="rd-directory-title"><div><h1 id="rd-directory-title">Patients</h1><p>Open a shared record to review its food log. Changes refresh every 15 seconds.</p></div><button className="secondary-button" disabled={demo} onClick={() => go('invite')}><UserPlus size={17} />Invite patient</button></div>
         {!state.loading && (pending > 0 || waiting > 0) && <aside className="rd-followups" aria-label="Connection follow-up"><strong>Follow-up</strong>{pending > 0 && <button onClick={() => go('invitations')}>{pending} invitation{pending === 1 ? '' : 's'} awaiting acceptance<ArrowUpRight size={15} /></button>}{waiting > 0 && <button onClick={() => { setSearch(''); setStatus('waiting'); }}>{waiting} connected patient{waiting === 1 ? '' : 's'} awaiting a shared record<ArrowUpRight size={15} /></button>}</aside>}
         <div className="rd-directory-controls"><label>Search connected patients<input type="search" placeholder="Name, full email or file ID" aria-describedby="rd-search-help" value={search} onChange={e => setSearch(e.target.value)} /></label><label>Connection<select value={status} onChange={e => setStatus(e.target.value)}><option value="all">All connections</option><option value="record">Shared record available</option><option value="waiting">Awaiting shared record</option></select></label><button className="rd-icon-button" aria-label="Refresh patients" onClick={() => controller.current?.refresh()}><RefreshCw size={18} /></button><button className="rd-text-button" disabled={demo} onClick={() => go('invitations')}>Invitation history</button></div>
         <p id="rd-search-help" className="rd-search-help">Search by name, full email address or file ID. Only connected patients appear here.</p>

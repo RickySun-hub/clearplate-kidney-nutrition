@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createFoodReviewDemo, createFoodReviewDemoStore } from './foodReviewDemo.js';
 
-const food = (changes = {}) => ({ name: 'Synthetic oats', brand: 'Demo only', barcode: '012345678901', servingDescription: 'One synthetic serving, 40 g', nutrients: { calories: 150, protein: 5, sodium: 0, potassium: null }, ...changes });
+const food = (changes = {}) => ({ name: 'Synthetic oats', brand: 'Demo only', barcode: '012345678905', servingDescription: 'One synthetic serving, 40 g', nutrients: { calories: 150, protein: 5, sodium: 0, potassium: null }, ...changes });
 const clients = () => {
   const store = createFoodReviewDemoStore();
   return { patient: createFoodReviewDemo({ store }), reviewer: createFoodReviewDemo({ store, reviewer: true }), other: createFoodReviewDemo({ store, accountId: 'synthetic-patient-other' }) };
@@ -24,7 +24,7 @@ test('patient submission is private until reviewer approval creates a searchable
   assert.equal(queue[0].owner_id, undefined);
   await assert.rejects(patient.foodReview('approve', { ...submitted, food: food(), reason: 'No access' }), /dietitian access/);
   await reviewer.foodReview('approve', { ...submitted, food: food(), reason: 'Synthetic label checked' });
-  const matches = await patient.foodReview('search', { query: '012345678901' });
+  const matches = await patient.foodReview('search', { query: '012345678905' });
   assert.equal(matches.length, 1);
   assert.equal(matches[0].version, 1);
   matches[0].food.nutrients.protein = 777;
@@ -106,4 +106,11 @@ test('a synthetic patient identity cannot acquire reviewer access by reopening a
 test('the demo factory refuses ordinary runtime use outside DEV or the Node test runner', () => {
   const script = `import { createFoodReviewDemo } from ${JSON.stringify(new URL('./foodReviewDemo.js', import.meta.url).href)}; try { createFoodReviewDemo(); process.exitCode=1; } catch(error) { if (!/DEV preview or tests/.test(error.message)) throw error; }`;
   execFileSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, NODE_TEST_CONTEXT: '' }, stdio: 'pipe' });
+});
+
+test('the preview enforces the same barcode checksum and independent reviewer rules', async () => {
+  const { patient, reviewer } = clients();
+  await assert.rejects(patient.foodReview('submit', { food: food({ barcode: '012345678901' }) }), /check digit/);
+  const own = await reviewer.foodReview('submit', { food: food() });
+  await assert.rejects(reviewer.foodReview('approve', { ...own, food: food(), reason: 'Own' }), /independent/);
 });

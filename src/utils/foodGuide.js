@@ -1,5 +1,7 @@
-import {nutrientCoverage,detailedNutritionFor} from './nutrition.js';
-import {NUTRIENT_KEYS,normalizeNutrientPreferences} from './nutrientCatalog.js';
+import { foldedVoiceRecipe } from './cookingSalt.js';
+import { savedIdeaCeilings } from './mealIdeas.js';
+import {mealTotalBounds,nutrientCoverage,detailedNutritionFor} from './nutrition.js';
+import {NUTRIENT_KEYS} from './nutrientCatalog.js';
 import {isUnspecifiedFood, resolveEatenPortion, usdaFoodSnapshot, householdPortionLabel, validHouseholdPortion} from './usdaSelection.js';
 const scaled=(food,factor)=>Object.fromEntries(NUTRIENT_KEYS.map(k=>[k,typeof food[k]==='number'&&Number.isFinite(food[k])&&food[k]>=0?food[k]*factor:null]));
 export function createFoodGuide({recipes=[],details={},getContext=()=>({}),fetcher=fetch,onRecipe=()=>{},id=()=>crypto.randomUUID()}){
@@ -31,6 +33,17 @@ export function createFoodGuide({recipes=[],details={},getContext=()=>({}),fetch
    const {entries=[]}=getContext();const seen=new Set();const recent=[];
    for(const entry of [...entries].reverse()){
     const raw=entry.source==='custom'?entry.customFood:recipes.find(r=>r.id===entry.recipeId);if(!raw?.name||seen.has(raw.name))continue;seen.add(raw.name);
+    if (raw.recipeCustomization && !foldedVoiceRecipe(entry)) {
+     const servings = entry.servings ?? 1;
+     const portion = { servings, recipeId: entry.recipeId, description: raw.servingDescription };
+     // Keep the nutrient and ingredient bases identical. Only the spoken
+     // readback describes the full previously eaten portion.
+     const match = remember({ ...raw, previousRecipePortion: portion,
+      servingDescription: `Previously: ${servings} × ${raw.servingDescription || 'source serving'}` });
+     recent.push({ ...match, previousMeal: entry.meal });
+     if (recent.length === 4) break;
+     continue;
+    }
     const amounts=detailedNutritionFor(raw,entry.servings ?? 1);
     const food={...raw,...amounts,...(raw.method==='unpackaged'&&raw.baseEstimate?{baseEstimate:{...amounts}}:{}),...(typeof raw.grams==='number'?{grams:raw.grams*(entry.servings ?? 1)}:{}),servingDescription:`Previously: ${entry.servings ?? 1} × ${raw.servingDescription||'source serving'}`,method:raw.method||'recipe-estimate'};
     recent.push({...remember(food),previousMeal:entry.meal});if(recent.length===4)break;
@@ -40,9 +53,17 @@ export function createFoodGuide({recipes=[],details={},getContext=()=>({}),fetch
   if(name==='find_recipes'){
    const terms=String(args.query||'').toLowerCase().split(/[^a-z0-9]+/).filter(x=>x.length>2).slice(0,12);
    const found=recipes.map(r=>({r,score:terms.reduce((n,t)=>n+(JSON.stringify([r.name,details[r.id]?.ingredients]).toLowerCase().includes(t)?1:0),0)})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score);
-   const {entries=[],date,profile={}}=getContext();const today=entries.filter(e=>e.date===date);const coverage=nutrientCoverage(today,Object.fromEntries(recipes.map(r=>[r.id,r])));
-   const targets={...normalizeNutrientPreferences(profile).nutrientTargets};if(!targets.sodium&&typeof profile.sodiumTargetMg==='number')targets.sodium={max:profile.sodiumTargetMg};
-   const checks=r=>Object.entries(targets).filter(([,t])=>Number.isFinite(t.max)).map(([key,t])=>({nutrient:key,max:t.max,knownIntake:coverage[key]?.knownSubtotal??0,complete:today.length>0&&coverage[key]?.complete===true,recipePerServing:r[key]??null,exceedsKnownBudget:typeof r[key]==='number'&&r[key]+(coverage[key]?.knownSubtotal??0)>t.max}));
+   const {entries=[],date,profile={}}=getContext();const today=entries.filter(e=>e.date===date);const byId = Object.fromEntries(recipes.map(r => [r.id, r]));
+   const coverage = nutrientCoverage(today, byId);
+   const { upper } = mealTotalBounds(today, byId);
+   const ceilings = Object.entries(savedIdeaCeilings(profile));
+   const checks = r => ceilings.map(([nutrient, max]) => {
+    const used = coverage[nutrient];
+    const high = Object.hasOwn(upper, nutrient) ? upper[nutrient] : used.total;
+    const recipePerServing = r[nutrient] ?? null;
+    return { nutrient, max, knownIntake: used.knownSubtotal, upperIntake: high, complete: used.complete && high != null,
+     recipePerServing, exceedsKnownBudget: Number.isFinite(recipePerServing) && recipePerServing + (high ?? used.knownSubtotal) > max };
+   });
    found.sort((a,b)=>Number(checks(a.r).some(c=>c.exceedsKnownBudget))-Number(checks(b.r).some(c=>c.exceedsKnownBudget))||b.score-a.score);
    return {recipes:found.slice(0,3).map(({r})=>{retrievedRecipes.add(r.id);return{id:r.id,name:r.name,targetChecks:checks(r),servingSize:details[r.id]?.servingSize,ingredients:details[r.id]?.ingredients,calories:r.calories??null,sodium:r.sodium??null,protein:r.protein??null};}),instruction:'For food already eaten, ask if this is the same recipe with unchanged ingredients and confirm the personal source servings, then use recipe_portion. For cooking, open the chosen recipe. Compare saved targets using targetChecks: incomplete intake or missing recipe nutrients cannot establish a safe remaining budget. These match ingredients, not clinical suitability. Never say safe for a condition.'};
   }

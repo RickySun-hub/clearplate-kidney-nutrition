@@ -12,10 +12,10 @@ export default function HowItWorks({ onNavigate }) {
       <img src="/images/how-it-works/with-dietitian.png" alt="An older adult discussing meals with a dietitian in a consultation room" width="1536" height="1024" fetchPriority="high" />
       <div className="how-copy">
         <h2 id="with-rd-title">With your dietitian.</h2>
-        <p>Keep a food record your RD can see.<br />Follow the targets you agree on together.</p>
+        <p>Bring your food log to your next visit.<br />Follow the targets you agree on together.</p>
         <p className="how-payment">RD-sponsored access is coming.<br />Your practice covers your subscription.</p>
         <button className="how-link" onClick={()=>onNavigate('signup')}>Create an account <ArrowUpRight size={19} aria-hidden="true" /></button>
-        <small>For now, sign up and share your record with your RD.</small>
+        <small>After approval, your dietitian can invite you. You decide whether to share your record.</small>
       </div>
     </section>
 

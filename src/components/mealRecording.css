@@ -20,3 +20,12 @@
 .recording-review { background: #eff5f0; padding: 20px; border-radius: 14px; }.recording-review h3 { margin-top: 0; }.recording-review > div { display: grid; gap: 5px; padding: 12px 0; border-bottom: 1px solid #dbe7de; }.recording-review span, .recording-review p { font-size: 13px; color: #627469; }
 .meal-time-badge { display: inline-flex; align-items: center; gap: 5px; color: #426b59; font-size: 12px; margin: 4px 0; }.recorded-ingredients-preview { margin-top: 8px; font-size: 12px; }
 @media(max-width: 600px) { .recording-modal .modal-header, .recording-modal .meal-modal-footer, .recording-body { padding: 18px; }.recording-steps { padding: 10px 18px 16px; gap: 8px; }.recording-steps li { font-size: 11px; gap: 4px; }.recording-ingredient-row { grid-template-columns: 1fr; gap: 8px; }.meal-moment-grid { grid-template-columns: 1fr 1fr; }.recipe-portion-editor { padding: 16px; }.recipe-portion-heading { flex-wrap: wrap; }.recording-nutrition-preview { padding: 10px; gap: 6px; }.recording-nutrition-preview strong { font-size: 17px; } }
+
+.cooked-salt-scope { display: grid; max-width: 22rem; gap: 8px; margin-top: 16px; font-size: 14px; }
+.cooked-meal-modal .meal-moment-grid > label { min-width: 0; }
+@media (max-width: 420px) { .cooked-meal-modal .meal-moment-grid { grid-template-columns: 1fr; } }
+
+.cooked-meal-modal .field-note { font-size: 14px; line-height: 1.5; }
+@media (max-width: 600px) {
+  .cooked-meal-modal input, .cooked-meal-modal select { font-size: 16px; }
+}

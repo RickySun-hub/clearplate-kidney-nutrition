@@ -1,3 +1,6 @@
+import { createJournalClient } from './journalClient.js';
+import { jsonbBytes } from './journalStore.js';
+import { samePendingRecord } from './pendingRecord.js';
 import { validConversation, MEALS } from './mealConversation.js';
 import { validateFluidRecords } from './fluids.js';
 import { validateActivitySurvey } from './activitySurvey.js';
@@ -15,9 +18,10 @@ const profileValid = (profile) => object(profile)
   && (profile.trackedNutrients === undefined || (Array.isArray(profile.trackedNutrients) && profile.trackedNutrients.every((key) => NUTRIENT_KEYS.includes(key))))
   && (profile.nutrientTargets === undefined || (object(profile.nutrientTargets) && Object.entries(profile.nutrientTargets).every(([key, target]) => NUTRIENT_KEYS.includes(key) && object(target) && ['min','max'].every((bound) => target[bound] == null || validNutrientValue(target[bound])))));
 const validDate = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
-export function validateCareRecord(value) {
+export function validateCareRecord(value, { partitioned = false } = {}) {
+  if (value?.storageVersion != null) throw Error('This journal uses daily storage. Reload the updated app to open it.');
   const invalid = () => { throw new Error('The record contains invalid fields and cannot be opened or uploaded.'); };
-  if (!object(value) || !profileValid(value.profile) || !Array.isArray(value.entries) || value.entries.length > 10000 || !object(value.dayRecords) || Object.keys(value.dayRecords).length > 10000) invalid();
+  if (!object(value) || !profileValid(value.profile) || !Array.isArray(value.entries) || value.entries.length > (partitioned ? 100000 : 10000) || !object(value.dayRecords) || Object.keys(value.dayRecords).length > (partitioned ? 36525 : 10000)) invalid();
   for (const entry of value.entries) {
     if (!object(entry) || !validDate(entry.date) || !validNutrientValue(entry.servings) || Number(entry.servings) <= 0
       || !textFields(entry, ['id','meal','time','timeSource','recordedAt','createdAt','recipeId']) || !['recipe','custom'].includes(entry.source)) invalid();
@@ -33,7 +37,7 @@ export function validateCareRecord(value) {
   for (const [date, day] of Object.entries(value.dayRecords)) {
     if (!validateFluidRecords(day?.fluids)) invalid();
     if (day?.mealReviews !== undefined && (!object(day.mealReviews) || Object.entries(day.mealReviews).some(([meal,r])=> !MEALS.includes(meal) || !object(r) || !['reviewed','not-eaten'].includes(r.status) || !validConversation(r.conversation) || typeof r.reviewedAt !== 'string' || !Number.isFinite(Date.parse(r.reviewedAt))))) invalid();
-    if (!validDate(date) || (day !== null && (!object(day) || !textFields(day, ['completedAt','signature']) || (day.profile !== undefined && !profileValid(day.profile))))) invalid();
+    if (!validDate(date) || (day !== null && (!object(day) || !textFields(day, ['completedAt']) || (day.signature != null && (typeof day.signature !== 'string' || day.signature.length > 2000000)) || (day.profile !== undefined && !profileValid(day.profile))))) invalid();
   }
   if(value.customRecipes!==undefined&&(!Array.isArray(value.customRecipes)||value.customRecipes.length>500||value.customRecipes.some(r=>!object(r)||typeof r.id!=='string'||typeof r.name!=='string'||!nutrientFields(r))))invalid();
   if(value.customRecipeDetails!==undefined&&!object(value.customRecipeDetails))invalid();
@@ -44,7 +48,7 @@ export function validateCareRecord(value) {
       return item;
     });
   } catch { invalid(); }
-  if (new TextEncoder().encode(serialized).length > 2000000) throw new Error('This record is too large to upload.');
+  if (!partitioned && jsonbBytes(serialized) > 2000000) throw new Error('This record is too large for the current storage format. Download the draft and request the per-day storage upgrade.');
   return JSON.parse(serialized);
 }
 export function createCareCloud(config, fetcher = fetch) {
@@ -53,16 +57,22 @@ export function createCareCloud(config, fetcher = fetch) {
   if (base.protocol !== 'https:' || base.username || base.password || !key?.startsWith('sb_publishable_')) throw new Error('Cloud connection is not configured.');
   const origin = base.origin;
   let session = null;
+  let journal;
   let disposed = false;
   let generation = 0;
   let googleStarting = false;
-  let restoring = null;
+  let restoring = null, restoringGeneration;
+  let settingsRequest;
+  const providerSettings = () => settingsRequest ||= request('/auth/v1/settings', { authenticated: false })
+    .finally(() => { settingsRequest = undefined; });
+  const appOrigin = config.appOrigin || globalThis.location?.origin;
+  const signupPath = appOrigin ? '/auth/v1/signup?redirect_to=' + encodeURIComponent(new URL('/#signin', appOrigin).href) : '/auth/v1/signup';
   const storageKey = `nepholio-auth:${base.hostname}`;
   let persistedSnapshot;
   const storedSnapshot = () => { try { return globalThis.localStorage ? globalThis.localStorage.getItem(storageKey) : undefined; } catch { return undefined; } };
   function syncPersistedSession() {
     const stored = storedSnapshot();
-    if (session?.verified && persistedSnapshot !== undefined && stored !== undefined && stored !== persistedSnapshot) { generation++; session = null; persistedSnapshot = undefined; }
+    if (session?.verified && persistedSnapshot !== undefined && stored !== undefined && stored !== persistedSnapshot) { generation++; session = null; journal?.clear(); persistedSnapshot = undefined; }
   }
   const readStored = () => { try { return JSON.parse(globalThis.localStorage?.getItem(storageKey) || 'null'); } catch { return null; } };
   const clearStored = () => { try { globalThis.localStorage?.removeItem(storageKey); } catch {} };
@@ -71,7 +81,7 @@ export function createCareCloud(config, fetcher = fetch) {
     if (disposed) return null;
     syncPersistedSession();
     if (session?.verified && session.expiresAt > Date.now()+60000) return account();
-    if (restoring) return restoring;
+    if (restoring && restoringGeneration === generation) return restoring;
     const authGeneration = generation;
     const run = async () => {
       if (disposed || generation !== authGeneration) return null;
@@ -79,21 +89,31 @@ export function createCareCloud(config, fetcher = fetch) {
       const stored = readStored() || session;
       if (!stored || typeof stored.token !== 'string' || !Number.isFinite(stored.expiresAt)) return null;
       let result;
-      if (stored.expiresAt > Date.now()+60000) result = {access_token:stored.token,refresh_token:stored.refreshToken,expires_in:(stored.expiresAt-Date.now())/1000};
+      if (stored.expiresAt > Date.now()+60000) result = {access_token:stored.token,refresh_token:stored.refreshToken,expires_in:(stored.expiresAt-Date.now())/1000, restoredExpiry:stored.expiresAt};
       else if (typeof stored.refreshToken === 'string' && stored.refreshToken) {
         result = await request('/auth/v1/token?grant_type=refresh_token', {method:'POST',authenticated:false,body:{refresh_token:stored.refreshToken}});
-      } else { clearStored(); session=null; return null; }
+      } else { clearStored(); session = null; journal?.clear(); return null; }
       return acceptSession(result,authGeneration,restoreSnapshot);
     };
     const locks = globalThis.navigator?.locks;
-    restoring = (locks ? locks.request(storageKey,run) : run()).finally(()=>{restoring=null;});
+    restoringGeneration = authGeneration;
+    restoring = (locks ? locks.request(storageKey,run) : run()).finally(() => {
+      if (restoringGeneration === authGeneration) restoring = null;
+    });
     return restoring;
   }
   async function request(path, { method = 'GET', body, prefer, authenticated = true } = {}) {
     if (disposed) throw new Error('Cloud connection was closed.');
     syncPersistedSession();
     const requestGeneration = generation;
-    if (authenticated && session?.expiresAt <= Date.now()) await restoreSession();
+    const storedBefore = storedSnapshot();
+    const actor = session?.user?.id;
+    if (authenticated && session?.expiresAt <= Date.now()) {
+      await restoreSession();
+      syncPersistedSession();
+      if (disposed || requestGeneration !== generation || actor !== session?.user?.id) throw Error('Account changed. Please retry.');
+    }
+    if (authenticated && path !== '/auth/v1/user' && !session?.verified) throw Error('Please sign in again.');
     if (authenticated && (!session || session.expiresAt <= Date.now())) throw new Error('Please sign in again.');
     const headers = { apikey: key, 'Content-Type': 'application/json' };
     if (authenticated) headers.Authorization = `Bearer ${session.token}`;
@@ -114,10 +134,27 @@ export function createCareCloud(config, fetcher = fetch) {
       if (!authenticated && problem.code === 'invalid_credentials') throw Object.assign(new Error('Email or password is incorrect. New here? Choose Create account first.'), { code: 'invalid_credentials' });
       if (!authenticated && problem.code === 'email_address_not_authorized') throw new Error('The email service cannot send to this address yet. Please contact Nepholio support or use Google sign-in.');
       if (!authenticated && problem.code === 'over_email_send_rate_limit') throw new Error('The email sending limit was reached. Wait before requesting another message. If this continues, contact Nepholio support.');
-      if ((path.includes('grant_type=refresh_token') && [400,401,403].includes(response.status)) || (authenticated && response.status === 401)) { clearStored(); session = null; throw new Error('Please sign in again. Check your email and password.'); }
+      if ((path.includes('grant_type=refresh_token') && [400,401,403].includes(response.status)) || (authenticated && response.status === 401)) {
+        if (storedBefore === storedSnapshot()) clearStored();
+        session = null; journal?.clear();
+        throw new Error('Please sign in again. Check your email and password.');
+      }
       if (!authenticated && problem.code === 'otp_expired') throw new Error('This code is invalid or expired. Please request a new code.');
       if (response.status === 429) throw new Error('Too many requests. Please wait and try again.');
+      if (path === '/rest/v1/rpc/journal_action' && problem.code === 'PGRST202') throw Error('Daily journal storage is unavailable. The database upgrade is required.');
+      if (path === '/rest/v1/rpc/journal_action' && response.status === 403) throw Error('This journal is not available to your account.');
+      if (path === '/rest/v1/rpc/food_review_action') {
+        const messages = {
+          '40001': 'The submission changed. Refresh the review queue before continuing.',
+          '23505': 'This barcode is already reviewed. Search for the matching item before merging.',
+          '22023': 'Check the label, serving size, nutrient amounts and review details.',
+          '54000': 'The daily submission limit has been reached.',
+        };
+        if (Object.hasOwn(messages, problem.code)) throw Error(messages[problem.code]);
+      }
+      if (path === '/rest/v1/rpc/food_review_action' && (problem.code === 'PGRST202' || response.status === 404)) throw new Error('Food submissions are not enabled yet. Your food journal is still available.');
       if (path === '/rest/v1/rpc/rd_access_action' && problem.code === 'PGRST202') throw new Error('Dietitian access is not available yet. The service needs to be set up by the Nepholio administrator. Your account has not been rejected.');
+      if (response.status >= 500) throw Error('The cloud service is unavailable. Please try again later.');
       throw new Error(authenticated ? 'Cloud action could not be completed. Check account access and try again.' : 'Account action failed. Check your email, password and confirmation email.');
     }
     if (response.status === 204) return null;
@@ -130,10 +167,10 @@ export function createCareCloud(config, fetcher = fetch) {
   const account = () => { syncPersistedSession(); return session?.verified ? { id: session.user.id, email: session.user.email, ...(session.user.phone ? {phone:session.user.phone} : {}) } : null; };
   async function acceptSession(result, authGeneration, restoreSnapshot) {
     if (disposed || generation !== authGeneration) throw new Error('Account changed. Please retry.');
-    const checkRestoration = () => { if (restoreSnapshot !== undefined && storedSnapshot() !== restoreSnapshot) { generation++; session = null; throw new Error('Account changed. Please sign in again.'); } };
+    const checkRestoration = () => { if (restoreSnapshot !== undefined && storedSnapshot() !== restoreSnapshot) { generation++; session = null; journal?.clear(); throw new Error('Account changed. Please sign in again.'); } };
     checkRestoration();
     if (!result?.access_token) return null;
-    session = { token: result.access_token, refreshToken: result.refresh_token, expiresAt: Date.now() + Math.min(Number(result.expires_in) || 3600, 3600) * 1000 };
+    session = { token: result.access_token, refreshToken: result.refresh_token, expiresAt: Math.min(result.restoredExpiry || Infinity, Date.now() + Math.min(Number(result.expires_in) || 3600, 3600) * 1000) };
     try {
       const user = await request('/auth/v1/user');
       if (!isAccountId(user?.id)) throw new Error('Account response could not be verified.');
@@ -142,21 +179,26 @@ export function createCareCloud(config, fetcher = fetch) {
       session.user = { id: user.id, email: typeof user.email === 'string' ? user.email : undefined, phone: typeof user.phone === 'string' ? user.phone : undefined }; session.verified = true;
       persistSession();
       return account();
-    } catch (error) { if (generation === authGeneration) session = null; throw error; }
+    } catch (error) { if (generation === authGeneration) { session = null; journal?.clear(); } throw error; }
   }
   async function authenticate(email, password, signup) {
-    session = null;
+    session = null; journal?.clear();
     const authGeneration = ++generation;
-    const result = await request(signup ? '/auth/v1/signup?redirect_to=https%3A%2F%2Fnepholio.com%2F%23signin' : '/auth/v1/token?grant_type=password', { method: 'POST', authenticated: false, body: { email: email.trim(), password } });
+    const result = await request(signup ? signupPath : '/auth/v1/token?grant_type=password', { method: 'POST', authenticated: false, body: { email: email.trim(), password } });
     return acceptSession(result, authGeneration);
   }
+  const useProjection = config.journalV2 === true || config.journalRead === true;
+  const enableJournal = () => journal ||= createJournalClient({ request, account, validate: validateCareRecord });
+  if (useProjection) enableJournal();
+  const saveDaily = () => config.journalV2 === true || journal?.usesDailyStorage();
   return {
+    get separateLibrary() { return useProjection || Boolean(journal?.usesDailyStorage()); },
     account,
     restoreSession,
     storageKey,
-    forgetSession: () => { generation++; session = null; },
+    forgetSession: () => { generation++; session = null; journal?.clear(); },
     async foodReview(action, payload = {}) {
-      if (!['status', 'search', 'list', 'submit', 'approve', 'needs-info', 'reject', 'merge'].includes(action)) throw new Error('Invalid food review action.');
+      if (!['status', 'search', 'list', 'photo', 'submit', 'approve', 'needs-info', 'reject', 'merge'].includes(action)) throw new Error('Invalid food review action.');
       return request('/rest/v1/rpc/food_review_action', { method: 'POST', body: { action, payload } });
     },
     async rdAccess(action='status', payload={}) {
@@ -178,7 +220,7 @@ export function createCareCloud(config, fetcher = fetch) {
       if(!response.ok)throw new Error(result.error || 'Email was not sent.');return result;
     },
     async phoneAvailable() {
-      const settings=await request('/auth/v1/settings',{authenticated:false});
+      const settings = await providerSettings();
       return settings?.external?.phone === true;
     },
     async sendPhoneCode(phone) {
@@ -189,7 +231,7 @@ export function createCareCloud(config, fetcher = fetch) {
     },
     async verifyPhoneCode(phone,token) {
       if (!/^\+[1-9]\d{7,14}$/.test(phone) || !/^\d{6}$/.test(token)) throw new Error('Enter the six-digit code from your text message.');
-      session=null;
+      session = null; journal?.clear();
       const authGeneration=++generation;
       const result=await request('/auth/v1/verify',{method:'POST',authenticated:false,body:{phone,token,type:'sms'}});
       const user=await acceptSession(result,authGeneration);
@@ -197,7 +239,7 @@ export function createCareCloud(config, fetcher = fetch) {
       return user;
     },
     async googleAvailable() {
-      const settings = await request('/auth/v1/settings', { authenticated: false });
+      const settings = await providerSettings();
       return settings?.external?.google === true;
     },
     async signInWithGoogle(browser = window) {
@@ -234,7 +276,7 @@ export function createCareCloud(config, fetcher = fetch) {
       if (denied) throw new Error('Google sign-in was not completed. Please try again or use email.');
       if (!pending || pending.origin !== url.origin) throw new Error('Google sign-in state is missing on this website. Start Google sign-in again in this tab on the same website where you began. If this repeats, the sign-in redirect configuration needs review.');
       if (!pending || !/^[a-f0-9]{64}$/.test(pending.verifier) || pending.origin !== url.origin || !Number.isFinite(pending.createdAt) || Date.now() - pending.createdAt > 600000 || pending.createdAt > Date.now()) throw new Error('This sign-in link has expired. Start Google sign-in again in this tab.');
-      session = null;
+      session = null; journal?.clear();
       const authGeneration = ++generation;
       const result = await request('/auth/v1/token?grant_type=pkce', { method: 'POST', authenticated: false, body: { auth_code: code, code_verifier: pending.verifier } });
       const user = await acceptSession(result, authGeneration);
@@ -242,8 +284,8 @@ export function createCareCloud(config, fetcher = fetch) {
       return user;
     },
     accessToken: () => { syncPersistedSession(); return session?.verified && session.expiresAt > Date.now() ? session.token : null; },
-    clearSession: () => { generation++; session = null; clearStored(); },
-    dispose: () => { generation++; disposed = true; session = null; },
+    clearSession: () => { generation++; session = null; journal?.clear(); clearStored(); },
+    dispose: () => { generation++; disposed = true; session = null; journal?.clear(); },
     signIn: (email, password) => authenticate(email, password, false),
     signUp: (email, password) => authenticate(email, password, true),
     async signInOrSignUp(email, password) {
@@ -257,7 +299,7 @@ export function createCareCloud(config, fetcher = fetch) {
     },
     async signOut() {
       const token = session?.token;
-      generation++; session = null; clearStored();
+      generation++; session = null; journal?.clear(); clearStored();
       if (!token || disposed) return;
       let response;
       try { response = await fetcher(`${origin}/auth/v1/logout?scope=local`, { method: 'POST', headers: { apikey: key, Authorization: `Bearer ${token}` }, cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(20000) }); }
@@ -265,30 +307,31 @@ export function createCareCloud(config, fetcher = fetch) {
       if (!response.ok) throw new Error('Signed out on this device. Cloud logout could not be confirmed.');
     },
     async own() {
+      if (journal) return journal.own();
       const owner=account();if(!owner)throw new Error('Please sign in again.');
       const rows=await request(`/rest/v1/care_records?owner_id=eq.${owner.id}&select=owner_id,record,updated_at`);
       if(!Array.isArray(rows)||rows.length>1)throw new Error('Unexpected cloud record.');
       if(!rows.length)return null;
+      if (rows[0]?.owner_id !== owner.id || typeof rows[0]?.updated_at !== 'string') throw Error('Unexpected cloud record.');
+      if (rows[0]?.record?.storageVersion === 2) return enableJournal().own();
       return {...rows[0],record:validateCareRecord(rows[0].record)};
     },
     async save(record, expectedVersion) {
+      if (saveDaily()) return journal.save(record, expectedVersion);
       const snapshot=validateCareRecord(record),owner=account();if(!owner)throw new Error('Please sign in again.');
       const updated_at=new Date(Math.max(Date.now(),Date.parse(expectedVersion||'')+1||0)).toISOString();
       const rows=expectedVersion===null
         ? await request('/rest/v1/care_records?on_conflict=owner_id',{method:'POST',prefer:'resolution=ignore-duplicates,return=representation',body:{owner_id:owner.id,record:snapshot,updated_at}})
         : await request(`/rest/v1/care_records?owner_id=eq.${owner.id}&updated_at=eq.${encodeURIComponent(expectedVersion)}`,{method:'PATCH',prefer:'return=representation',body:{record:snapshot,updated_at}});
-      if(!Array.isArray(rows)||rows.length!==1){const latest=await this.own();if(latest&&JSON.stringify(latest.record)===JSON.stringify(snapshot))return latest;const error=new Error('Another device changed this record. Reload the cloud record before retrying. Your draft is retained on this device.');error.code='record_conflict';throw error;}
+      if(!Array.isArray(rows)||rows.length!==1){const latest=await this.own();if(latest&&samePendingRecord(latest.record,snapshot))return latest;const error=new Error('Another device changed this record. Refresh the cloud record before retrying.');error.code='record_conflict';throw error;}
       return {record:validateCareRecord(rows[0].record),updated_at:rows[0].updated_at};
     },
     async upload(record) {
+      if (saveDaily()) return journal.save(record, null);
       const snapshot = validateCareRecord(record);
       const owner = account();
       if (!owner) throw new Error('Please sign in again.');
       return request('/rest/v1/care_records?on_conflict=owner_id', { method: 'POST', prefer: 'resolution=merge-duplicates,return=representation', body: { owner_id: owner.id, record: snapshot, updated_at: new Date().toISOString() } });
-    },
-    async grant(readerId) {
-      if (!isAccountId(readerId) || readerId.trim().toLowerCase() === account()?.id.toLowerCase()) throw new Error('Enter your RD’s account ID.');
-      return request('/rest/v1/care_grants?on_conflict=owner_id,reader_id', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { owner_id: account()?.id, reader_id: readerId.trim() } });
     },
     async grants() {
       const rows = await request(`/rest/v1/care_grants?owner_id=eq.${account()?.id}&select=reader_id,created_at`);
@@ -300,17 +343,26 @@ export function createCareCloud(config, fetcher = fetch) {
       return request(`/rest/v1/care_grants?owner_id=eq.${account()?.id}&reader_id=eq.${readerId.trim()}`, { method: 'DELETE' });
     },
     async shared() {
-      const rows = await request(`/rest/v1/care_records?owner_id=neq.${account()?.id}&select=owner_id,updated_at,profile:record->profile&order=updated_at.desc`);
+      const rows = journal ? await journal.shared() :
+        await request(`/rest/v1/care_records?owner_id=neq.${account()?.id}&select=owner_id,updated_at,name:record->profile->>name&order=updated_at.desc`);
       if (!Array.isArray(rows) || rows.some((row) => !isAccountId(row?.owner_id) || typeof row.updated_at !== 'string')) throw new Error('Cloud returned an unexpected patient list.');
-      return rows.map(({owner_id,updated_at,profile}) => ({owner_id,updated_at,profile:Object.fromEntries(['name','condition','stage','treatment'].map(key=>[key,typeof profile?.[key]==='string'?profile[key].trim().slice(0,200):'']))}));
+      return rows.map(({ owner_id, updated_at, profile, name }) => {
+        const label = name ?? profile?.name;
+        return { owner_id, updated_at, profile: { name: typeof label === 'string' ? label.trim().slice(0, 200) : '' } };
+      });
     },
     async read(ownerId) {
       if (!isAccountId(ownerId)) throw new Error('Invalid patient account ID.');
-      const rows = await request(`/rest/v1/care_records?owner_id=eq.${ownerId}&select=owner_id,record,updated_at`);
+      if (journal) return journal.read(ownerId);
+      // Request only logged fields, even when the server predates journal_action.
+      const columns = 'owner_id,updated_at,profile:record->profile,entries:record->entries,days:record->dayRecords,format:record->storageVersion';
+      const rows = await request('/rest/v1/care_records?owner_id=eq.' + ownerId + '&select=' + columns);
       if (!Array.isArray(rows)) throw new Error('Cloud returned an unexpected record.');
       if (!rows.length) throw new Error('This record is no longer shared with your account.');
       if (rows.length !== 1 || rows[0]?.owner_id !== ownerId || typeof rows[0].updated_at !== 'string') throw new Error('Cloud returned an unexpected record.');
-      return { owner_id: rows[0].owner_id, updated_at: rows[0].updated_at, record: validateCareRecord(rows[0].record) };
+      const { owner_id, updated_at, format, profile, entries, days } = rows[0];
+      if (format === 2) return enableJournal().read(ownerId);
+      return { owner_id, updated_at, record: validateCareRecord({ profile, entries, dayRecords: days, storageVersion: format }) };
     },
   };
 }

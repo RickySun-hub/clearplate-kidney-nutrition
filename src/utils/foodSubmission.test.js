@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeFoodSubmission, catalogFoodSnapshot } from './foodSubmission.js';
 test('submission keeps unknown nutrients null and validates label basis/barcode', () => {
-  const food=normalizeFoodSubmission({name:'Example cereal',brand:'Example',barcode:'012345678901',servingDescription:'1 cup',nutrients:{calories:100,sodium:0}});
+  const food=normalizeFoodSubmission({name:'Example cereal',brand:'Example',barcode:'012345678905',servingDescription:'1 cup',nutrients:{calories:100,sodium:0}});
   assert.equal(food.nutrients.sodium,0); assert.equal(food.nutrients.phosphorus,null);
   assert.throws(()=>normalizeFoodSubmission({...food,barcode:'bad'}));
   assert.throws(()=>normalizeFoodSubmission({...food,servingDescription:''}));

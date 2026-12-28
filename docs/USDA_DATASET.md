@@ -4,13 +4,21 @@ This implementation preserves the 94 original workbook recipes and browser meal 
 
 ## Run locally
 
-Run `npm run dev:api` in one terminal and `npm run dev` in another. Open http://127.0.0.1:5173. The API binds to 127.0.0.1:8787; Vite proxies `/api` locally. No database or paid service is needed. The local API does not automatically read private `.env` files.
+Run `pnpm dev:api` in one terminal and `pnpm dev` in another. Open http://127.0.0.1:5173/?preview=local for the development preview. The API binds to 127.0.0.1:8787; Vite proxies `/api` locally. No database or paid service is needed. The local API does not automatically read private `.env` files.
 
-Without a server key, search/detail use the bundled public snapshot. An approved server process may set `USDA_FDC_API_KEY` from its secret store to enable live search/detail. Never use a `VITE_` key or put a private key in client code. This change has not been deployed.
+Without a server key, search/detail use the bundled public snapshot. An approved server process may set `USDA_FDC_API_KEY` from its secret store to enable live search/detail. Never use a `VITE_` key or put a private key in client code. The bundled data and these instructions do not establish what is deployed.
 
 ## Data lineage and limits
 
-The catalog contains 8,156 records from official USDA downloads: [Foundation April 2026](https://fdc.nal.usda.gov/download-datasets/) and final SR Legacy April 2018. The release age is retained per food. Archive URLs and SHA-256 checksums are in `public/data/usda-manifest.json`. Household portion averages often require SR Legacy; newer Foundation records are not assumed to contain every nutrient or household measure.
+The bundled search catalog contains **13,588 foods**. The recipe audit selects **135 foods** from two of the three releases. The audit does not automatically add matches from the wider search directory.
+
+| Release | Search foods | Selected for recipes |
+| --- | ---: | ---: |
+| SR Legacy, April 2018 | 7,793 | 126 |
+| Foundation, April 2026 | 363 | 9 |
+| Survey (FNDDS), 2021–2023 | 5,432 | 0 |
+
+The version 2 [manifest](../public/data/usda-manifest.json) retains the recipe sources and archive checksums at the top level. The `catalog` object describes all search sources, archive checksums and counts. The checksums are inherited from the bundled snapshot. The offline check does not download or re-hash the original releases. Review those files separately for a data refresh.
 
 The dataset has 377 computational food correspondences for unique source ingredient strings, selecting 135 foods. These are draft correspondences, with approximations and unresolved items recorded explicitly. Among 614 source ingredient rows, 327 currently have usable original-batch gram weights. All 65 recipes with source ingredients remain **partial**; 29 workbook-only recipes remain **unavailable**. No recipe is currently represented as a complete verified USDA calculation.
 
@@ -50,21 +58,18 @@ The calculation endpoint uses the bundled snapshot even if search/detail are liv
 
 The recipe detail audit provides food search, measured-gram edits and backend recalculation. Edits affect the displayed draft and ingredient grams; download its JSON to retain review evidence. They are discarded when leaving the recipe. Cooking servings change ingredient quantities and batch estimates independently of the eaten meal portion. Source instruction text retains its original quantities, so the page points cooks to the scaled ingredient list.
 
-## Reproduce
+## Reproduce from the bundled catalog
 
-Download and extract the two exact public archives listed in the manifest under `output/usda/raw`. Then run:
-
-```powershell
-python scripts/import-usda.py --raw output/usda/raw --out output/usda/catalog.json
-node scripts/build-recipe-audit.mjs
-Copy-Item -LiteralPath output/usda/catalog.json -Destination server/data/usdaCatalog.json
-npm test
-npm run build
+```sh
+pnpm check:usda
+python3 -B scripts/import-usda.test.py
 ```
 
-The importer preserves missing values and nutrient IDs, checks expected units, and uses energy 1008, then 2048, then 2047. Source archive checksums make a refresh reviewable. After changing the catalog or audit, restart `dev:api` because its read-only services cache source data in memory.
+The check regenerates six application and public outputs in memory from `server/data/usdaCatalog.json`, the original recipes, details and ingredient matches. It compares parsed JSON and CSV content, allowing differences in line endings. Running the build script without arguments also checks only. After reviewing an intentional update, `node scripts/build-recipe-audit.mjs --write` writes changed outputs. `--write-manifest` only updates the manifest and requires the other five files to agree.
 
-## Verification recorded for this change
+The historical `scripts/import-usda.py` imports extracted SR Legacy and Foundation inputs into a candidate file. It does not import FNDDS. Preserve the three-release server snapshot when experimenting with this importer. A fresh build from all three raw archives still requires a separate Survey import and provenance check. Restart the development API after changing bundled data because it caches that data in memory.
+
+## Historical verification notes
 
 Two genuine public USDA `DEMO_KEY` requests succeeded (lemon juice search and FDC 167747 detail). No private credentials were read. The downloaded API detail normalizes to the same nutrient values and IDs as the bundled lemon record. The USDA household portion is 48 g for one lemon's juice yield; the meeting's 47 g was not imposed on this record.
 

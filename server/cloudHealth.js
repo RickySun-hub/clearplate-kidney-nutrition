@@ -1,3 +1,5 @@
+import { publicCareConfig } from './careConfig.js';
+
 // Exercise the database without returning records or changing user data.
 export function createCloudHealthHandler({ env = process.env, fetchImpl = fetch } = {}) {
   return async function cloudHealth(req, res) {
@@ -9,8 +11,7 @@ export function createCloudHealthHandler({ env = process.env, fetchImpl = fetch 
     if (!env.CRON_SECRET || req.headers?.authorization !== `Bearer ${env.CRON_SECRET}`) {
       return res.status(401).json({ ok: false });
     }
-    if (!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(env.SUPABASE_URL || '')
-      || !env.SUPABASE_ANON_KEY?.startsWith('sb_publishable_')) {
+    if (!publicCareConfig(env).configured) {
       return res.status(503).json({ ok: false, error: 'Cloud health check is not configured.' });
     }
     const headers = { apikey: env.SUPABASE_ANON_KEY };

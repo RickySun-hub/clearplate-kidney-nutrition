@@ -23,3 +23,17 @@ test('transcript fragments retain exact words and timeline ordering with bounded
  const f=[{role:'user',text:' half.',start:2000,order:2},{role:'assistant',text:'How much?',start:0,order:0},{role:'user',text:'I ate',start:1000,order:1}];
  const t=liveTurns(f,0);assert.deepEqual(t.map(x=>x.content),['How much?','I ate half.']);assert.equal(t[1].source,'voice');assert.equal(t[1].at,'1970-01-01T00:00:01.000Z');
 });
+
+test('authenticated live calls reflect the granted audio duration', async () => {
+  const result = res();
+  const request = req();
+  request.headers.authorization = 'Bearer fixture-for-duration-tests';
+  const production = { ...env, VERCEL: '1', VOICE_ENABLED: 'true', SUPABASE_ANON_KEY: 'sb_publishable_fixture', SUPABASE_URL: 'https://test.supabase.co' };
+  await handleLiveRequest(request, result, { env: production, fetchImpl: async url => {
+    if (url.endsWith('/user')) return Response.json({ id: 'synthetic', email_confirmed_at: '2026-10-01T00:00:00Z' });
+    if (url.endsWith('/consume_voice_quota')) return Response.json({ allowed: true, maxAudioSeconds: 41 });
+    return Response.json({ transport: { sdp: 'answer' } });
+  } });
+  assert.equal(result.code, 201);
+  assert.equal(result.body.maxSeconds, 41);
+});

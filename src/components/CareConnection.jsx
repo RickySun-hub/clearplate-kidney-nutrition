@@ -1,18 +1,20 @@
-import RDAccessGate from './RDAccessGate';
 import { Smartphone } from 'lucide-react';
-import CareInvitations from './CareInvitations';
 import GoogleMark from './GoogleMark';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createCareCloud } from '../utils/careCloud';
 import { signOutAccount } from '../utils/accountNavigation.js';
 import './care-connection.css';
 
-export default function CareConnection({ onBack, backLabel="Back to Today", initialNotice="", profileName, mode = 'patient', requestedMode = 'signin', onAuthModeChange, onGoogleAvailability, onSync, syncStatus, onReviewRecord, onSessionChange, onInvitationCount, onSignOut }) {
+const CareInvitations = lazy(() => import('./CareInvitations'));
+const ReviewedRDAccessGate = lazy(() => import('./RDAccessGate').then(module => ({ default: module.ReviewedRDAccessGate })));
+
+export default function CareConnection({ onBack, backLabel="Back to Today", initialNotice="", mode = 'patient', requestedMode = 'signin', onAuthModeChange, onGoogleAvailability, onSync, syncStatus, onReviewRecord, onSessionChange, onVerifying, onInvitationCount, onSignOut }) {
   const client = useRef(null);
   const mountedRef = useRef(false);
   const busyRef = useRef(false);
-  const callbacks = useRef({ onReviewRecord, onSessionChange, onSignOut });
-  callbacks.current = { onReviewRecord, onSessionChange, onSignOut };
+  const verifying = useRef(false);
+  const callbacks = useRef({ onReviewRecord, onSessionChange, onVerifying, onSignOut });
+  callbacks.current = { onReviewRecord, onSessionChange, onVerifying, onSignOut };
   const authMode = requestedMode === 'signup' ? 'signup' : 'signin';
   useEffect(() => {
     setLoginMethod('email');
@@ -35,9 +37,11 @@ export default function CareConnection({ onBack, backLabel="Back to Today", init
   accountRef.current = account;
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [readerId, setReaderId] = useState('');
+  const [connections, setConnections] = useState([]);
+  const [permissionError, setPermissionError] = useState(false);
+  const [connectionOwner, setConnectionOwner] = useState(null);
+  const [connectionVersion, setConnectionVersion] = useState(0);
   const [grants, setGrants] = useState([]);
-  const [patients, setPatients] = useState([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('Checking cloud connection…');
   const isRD = mode === 'rd';
@@ -56,44 +60,98 @@ export default function CareConnection({ onBack, backLabel="Back to Today", init
         const user = await client.current.finishGoogleSignIn() || await client.current.restoreSession();
         if (mounted && user) { setAccount(user); callbacks.current.onSessionChange?.({ accessToken: client.current.accessToken(), account: user, client: client.current }); setMessage(''); }
       } catch (error) { if (mounted) setMessage(error.message); }
-    }).catch(() => { if (mounted) setMessage('Cloud connection is not available yet. Your local record stays on this device.'); });
-    const renew = async () => {
-      const active = client.current;
-      if (!mounted || !active || busyRef.current) return;
-      try {
-        const before = active.accessToken();
-        const user = await active.restoreSession();
-        if (!mounted || active !== client.current) return;
-        if (user && (!accountRef.current || before !== active.accessToken())) {
-          setAccount(user); callbacks.current.onSessionChange?.({accessToken:active.accessToken(),account:user,client:active});
-        } else if (!user && accountRef.current) {
-          setAccount(null); setGrants([]); setPatients([]); callbacks.current.onSessionChange?.(null);
-        }
-      } catch { if(mounted) setMessage('Could not reconnect. Your saved sign-in will be retried.'); }
+    }).catch(() => { if (mounted) setMessage('Cloud connection is unavailable. Sign-in and saving require a configured connection.'); });
+    let revision = 0;
+    const conceal = value => {
+      verifying.current = value;
+      callbacks.current.onVerifying?.(value);
     };
+    const clearAccount = () => {
+      accountRef.current = null;
+      setAccount(null); setGrants([]); setConnections([]); setConnectionOwner(null);
+      callbacks.current.onSessionChange?.(null);
+      callbacks.current.onReviewRecord?.(null);
+    };
+    const refreshSession = async (replacement = false) => {
+      const active = client.current;
+      if (!mounted || !active || (!replacement && (busyRef.current || verifying.current))) return;
+      const run = ++revision;
+      const before = active.accessToken();
+      // A storage event can carry a renewal or a different user. Preserve
+      // the editor tree but hide it until the server verifies the identity.
+      const mustVerify = replacement || (!before && Boolean(accountRef.current));
+      if (mustVerify) conceal(true);
+      try {
+        const user = await active.restoreSession();
+        if (!mounted || run !== revision || active !== client.current) return;
+        if (user && (user.id !== accountRef.current?.id || before !== active.accessToken())) {
+          if (accountRef.current?.id !== user.id) {
+            setGrants([]); setConnections([]); setConnectionOwner(null);
+          }
+          accountRef.current = user;
+          setAccount(user);
+          callbacks.current.onSessionChange?.({accessToken:active.accessToken(),account:user,client:active});
+        } else if (!user && accountRef.current) clearAccount();
+      } catch {
+        if (!mounted || run !== revision) return;
+        if (mustVerify || !active.accessToken()) clearAccount();
+        setMessage('Could not reconnect. Your saved sign-in will be retried.');
+      } finally {
+        if (mounted && run === revision && mustVerify) conceal(false);
+      }
+    };
+    const renew = () => { void refreshSession(); };
     const storageChanged = event => {
-      if (event.key !== client.current?.storageKey) return;
-      if (!event.newValue) { client.current?.forgetSession(); setAccount(null); setGrants([]); setPatients([]); callbacks.current.onSessionChange?.(null); callbacks.current.onReviewRecord?.(null); }
-      else { client.current?.forgetSession(); void renew(); }
+      if (!client.current || (event.key !== null && event.key !== client.current.storageKey)) return;
+      client.current.forgetSession();
+      if (!event.newValue) {
+        revision++; clearAccount(); conceal(false);
+      } else void refreshSession(true);
     };
     const timer = window.setInterval(renew,30000);
     window.addEventListener('focus',renew);
     window.addEventListener('storage',storageChanged);
-    return () => { mounted = false; mountedRef.current = false; clearInterval(timer); window.removeEventListener('focus',renew); window.removeEventListener('storage',storageChanged); client.current?.dispose(); };
+    return () => { mounted = false; mountedRef.current = false; if (verifying.current) conceal(false); clearInterval(timer); window.removeEventListener('focus',renew); window.removeEventListener('storage',storageChanged); client.current?.dispose(); };
   }, []);
   useEffect(() => {
     if (!account || isRD) return;
-    let current = true;
-    (isRD ? client.current.shared() : client.current.grants()).then((rows) => {
-      if (current) { if (isRD) setPatients(rows); else setGrants(rows); }
-    }).catch(() => { if (current) {
-      setMessage('Could not refresh account access. Please refresh or sign in again.');
-      if (!client.current?.accessToken()) { setAccount(null); setGrants([]); setPatients([]); callbacks.current.onSessionChange?.(null); callbacks.current.onReviewRecord?.(null); }
-    } });
-    return () => { current = false; };
-  }, [isRD, account?.id]);
+    let version = 0;
+    const active = client.current;
+    const refresh = async () => {
+      const request = ++version;
+      try {
+        const rows = await active.grants();
+        if (request !== version || active !== client.current || verifying.current || accountRef.current?.id !== account.id) return;
+        setGrants(rows);
+        setConnectionOwner(account.id);
+        setPermissionError(false);
+      } catch {
+        if (request !== version || active !== client.current || verifying.current || accountRef.current?.id !== account.id) return;
+        setConnectionOwner(null);
+        setPermissionError(true);
+        if (!active.accessToken()) {
+          setAccount(null); setGrants([]); setConnections([]);
+          callbacks.current.onSessionChange?.(null);
+          callbacks.current.onReviewRecord?.(null);
+        }
+      }
+    };
+    const check = () => { if (!document.hidden && !busyRef.current && !verifying.current) void refresh(); };
+    void refresh();
+    const timer = setInterval(check, 15000);
+    window.addEventListener('online',check);
+    window.addEventListener('focus',check);
+    document.addEventListener('visibilitychange',check);
+    return () => {
+      version++;
+      clearInterval(timer);
+      window.removeEventListener('online',check);
+      window.removeEventListener('focus',check);
+      document.removeEventListener('visibilitychange',check);
+    };
+  }, [isRD, account?.id, connectionVersion]);
   async function action(operation) {
-    if (busyRef.current || !mountedRef.current) return;
+    if (busyRef.current || verifying.current || !mountedRef.current) return;
     busyRef.current = true;
     setBusy(true); setMessage('');
     try { await operation(); }
@@ -101,7 +159,7 @@ export default function CareConnection({ onBack, backLabel="Back to Today", init
       if (!mountedRef.current) return;
       setMessage(error.message || 'Cloud action could not be completed.');
       if (!client.current?.accessToken()) {
-        setAccount(null); setGrants([]); setPatients([]);
+        setAccount(null); setGrants([]); setConnections([]);
         callbacks.current.onSessionChange?.(null); callbacks.current.onReviewRecord?.(null);
       }
     } finally { busyRef.current = false; if (mountedRef.current) setBusy(false); }
@@ -131,14 +189,14 @@ export default function CareConnection({ onBack, backLabel="Back to Today", init
   }
   const logOut = () => action(async () => {
     const result = callbacks.current.onSignOut ? await callbacks.current.onSignOut(client.current) : await signOutAccount(client.current);
-    if (result === false) throw new Error('Log out could not be completed. Please try again.');
-    if (mountedRef.current) { setAccount(null); setGrants([]); setPatients([]); setMessage(result?.warning || 'Logged out.'); }
+    if (result === false) { setMessage('You are still signed in. Check unsynced changes.'); return; }
+    if (mountedRef.current) { setAccount(null); setGrants([]); setConnections([]); setMessage(result?.warning || 'Logged out.'); }
     if (!callbacks.current.onSignOut) { callbacks.current.onSessionChange?.(null); callbacks.current.onReviewRecord?.(null); }
   });
-  if (isRD && account) return <RDAccessGate displayName={profileName} key={account.id} client={client.current} account={account} busy={busy} onSignOut={logOut} />;
-  return <section className={`care-connection${isRD && account ? " rd-workspace" : ""}`} aria-labelledby="care-connection-title">
+  if (isRD && account) return <Suspense fallback={<p role="status">Loading dietitian access…</p>}><ReviewedRDAccessGate client={client.current} key={account.id} account={account} busy={busy} onSignOut={logOut} /></Suspense>;
+  return <section className="care-connection" aria-labelledby="care-connection-title">
     {account && !isRD && onBack && <button type="button" className="secondary-button" onClick={onBack}>{backLabel}</button>}
-    <header><h2 id="care-connection-title">{!account ? 'Your Nepholio account' : isRD ? 'Patient directory' : 'My dietitian'}</h2><p>{!account ? 'Sign in to save your food record. You stay signed in on this browser until you sign out. New here? Create an account first.' : isRD ? 'Patient files, food records, and nutrition in one place.' : 'Connect with your dietitian to share your food record. You can remove access at any time.'}</p></header>
+    <header><h2 id="care-connection-title">{!account ? 'Your Nepholio account' : 'My dietitian'}</h2><p>{!account ? 'Sign in to save your food record. This browser remembers your sign-in. Sign out on shared devices. Unsynced drafts stay here until saved or discarded. New here? Create an account first.' : 'Review who has access to your food record. Only approved dietitians you authorize can read your saved records.'}</p></header>
     {ready && !account && <form onSubmit={(event) => {
       event.preventDefault();
       if (loginMethod === 'phone') {
@@ -149,7 +207,7 @@ export default function CareConnection({ onBack, backLabel="Back to Today", init
       } else if (!emailStep) { setEmailStep(true); }
       else authenticate(authMode === 'signup');
     }}>
-      <p className="auth-intro">{requestedMode==='rd-signin'?'Use your Google account or work email. Patient access is managed separately.':authMode==='signup'?'Create an account, or use your existing email and password to return to your account.':'Welcome back. Sign in with your existing email and password or Google.'}</p>
+      <p className="auth-intro">{requestedMode==='rd-signin'?'Use your verified work email or Google account to apply or check your review status.':authMode==='signup'?'Create an account, or use your existing email and password to return to your account.':'Welcome back. Sign in with your existing email and password or Google.'}</p>
       <button className="google-signin" type="button" disabled={busy || !googleAvailable} onClick={() => action(() => {try{if(requestedMode==='rd-signin')sessionStorage.setItem('renalsync-login-destination','rd');}catch{}return client.current.signInWithGoogle();})}><GoogleMark />Continue with Google</button>
       {!googleAvailable && <p className="care-help">Google sign-in is being set up. You can use email below.</p>}
       {phoneAvailable ? <button className="google-signin phone-signin" type="button" disabled={busy} aria-expanded={loginMethod==='phone'} onClick={()=>{setLoginMethod(loginMethod==='phone'?'email':'phone');setMessage('');}}><Smartphone size={19} aria-hidden="true" />Continue with phone</button> : <p className="care-help">Phone sign-in is coming soon.</p>}
@@ -168,22 +226,39 @@ export default function CareConnection({ onBack, backLabel="Back to Today", init
         <div className="care-actions"><button className="account-submit" disabled={busy} type="submit">{busy ? 'Please wait…' : !emailStep ? 'Continue with email' : authMode === 'signup' ? 'Create account' : 'Sign in'}</button></div>
         <button className="auth-text-action" type="button" disabled={busy} onClick={()=>{setMessage('');onAuthModeChange?.(authMode==='signup'?'signin':'signup');}}>{authMode==='signup'?'Already have an account? Sign in':'New here? Create an email account'}</button>
       </>}
-      <p className="care-help auth-footnote">{isRD ? 'Patients choose which food records to share with you. Sign in to review records shared with your dietitian account.' : 'You choose when to share your food record with your care team.'}</p>
+      <p className="care-help auth-footnote">{requestedMode === 'rd-signin' ? 'You need approval and patient consent before viewing a record.' : 'You choose when to share your food record with your care team.'}</p>
       {requestedMode==='rd-signin'&&<button className="auth-text-action" type="button" onClick={()=>onAuthModeChange?.('signin')}>Here to track your meals? Patient sign in →</button>}
       <button className="auth-text-action auth-back" type="button" onClick={()=>onAuthModeChange?.('home')}>Back to home</button>
     </form>}
     {account && <>
       <details className="care-account-details"><summary>Account & patient access</summary><div className="care-account"><strong>{account.email || account.phone || 'Signed-in account'}</strong><label>Your account ID<input readOnly value={account.id} onFocus={(event) => event.target.select()} /></label><button disabled={busy} type="button" onClick={logOut}>Log out</button></div><p className="care-help">This identifies your signed-in account. To switch accounts, log out first.</p></details>
-      <CareInvitations key={account.id} client={client.current} account={account} isRD={false} onConnections={rows=>onInvitationCount?.(rows.filter(i=>i.reader_id!==account.id&&i.status==='pending').length)} onChanged={()=>{client.current.grants().then(setGrants).catch(()=>{});}} />
+      <Suspense fallback={<p role="status">Loading invitations…</p>}><CareInvitations key={account.id} client={client.current} account={account} isRD={false}
+        refreshKey={connectionVersion}
+        onConnections={rows=>{
+          setConnections(rows.filter(i=>i.owner_id===account.id && i.status==='accepted' && i.active && i.reviewed_sender));
+          onInvitationCount?.(rows.filter(i=>i.reader_id!==account.id && i.status==='pending' && Date.parse(i.expires_at)>Date.now()).length);
+        }}
+        onChanged={()=>setConnectionVersion(v=>v+1)} /></Suspense>
       <div className="care-owner">
         <p className="care-help" role="status">{syncStatus || 'Changes save automatically to your private account.'}</p>
-        <button className="care-upload" disabled={busy} type="button" onClick={()=>onSync?.()}>Refresh cloud record</button>
-        <details><summary>Connect using an RD account ID</summary><form onSubmit={(event) => { event.preventDefault(); action(async () => { await client.current.grant(readerId); setReaderId(''); setGrants(await client.current.grants()); setMessage('Read access granted to this account.'); }); }}>
-          <label>RD account ID<input required placeholder="Ask your RD for their account ID" value={readerId} onChange={(event) => setReaderId(event.target.value)} /></label><button disabled={busy} type="submit">Grant read access</button>
-        </form>
-        <p className="care-help">Verify the account ID with your RD before granting access. This grants access to your cloud record and future confirmed changes.</p></details>
-        {grants.length === 0 && <p>No dietitian has access through a saved connection. Review an invitation above, or ask your dietitian for one.</p>}
-        {grants.length > 0 && <ul>{grants.map((grant) => <li key={grant.reader_id}><code>{grant.reader_id}</code><button disabled={busy} type="button" onClick={() => action(async () => { await client.current.revoke(grant.reader_id); setGrants(await client.current.grants()); setMessage('Access revoked. Previously viewed or downloaded copies cannot be recalled.'); })}>Revoke access</button></li>)}</ul>}
+        <button className="care-upload" disabled={busy} type="button" onClick={()=>{setConnectionVersion(v=>v+1);onSync?.();}}>Refresh cloud record</button>
+        <h3>Dietitian connections</h3>
+        {permissionError && <p role="alert">Could not refresh account access. <button type="button" onClick={()=>setConnectionVersion(v=>v+1)}>Retry permissions</button></p>}
+        {!permissionError && connectionOwner!==account.id && <p role="status">Checking saved permissions…</p>}
+        {connectionOwner===account.id && !grants.length && <p>Ask your dietitian to invite your verified email. Review the invitation here before sharing.</p>}
+        {connectionOwner===account.id && <ul>{grants.map(({reader_id:id})=>{
+          const connection=connections.find(i=>i.reader_id===id);
+          return <li key={id}>
+            <span>{connection ? <><strong>{connection.reader_name}</strong><br />{connection.reader_email} · Read only</> : <>Saved permission · check invitation status<br /><code>{id}</code></>}</span>
+            <button disabled={busy} type="button" onClick={()=>action(async()=>{
+              await client.current.revoke(id);
+              setConnections(rows=>rows.filter(i=>i.reader_id!==id));
+              setGrants(rows=>rows.filter(g=>g.reader_id!==id));
+              setConnectionVersion(v=>v+1);
+              setMessage('Access revoked. Previously viewed or downloaded copies cannot be recalled.');
+            })}>Revoke access</button>
+          </li>;
+        })}</ul>}
       </div>
     </>}
     {message && <p className="care-status" role="status" aria-live="polite">{message}</p>}

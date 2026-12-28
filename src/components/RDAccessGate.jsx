@@ -44,7 +44,9 @@ export function ReviewedRDAccessGate({ client, account, onSignOut, busy, account
     {page === 'admin' && access?.isAdmin ? <RDAdministration key={account.id} client={client} />
       : access?.approved ? <RDWorkspace client={client} account={account} onSignOut={onSignOut} busy={busy} accountMessage={accountMessage} />
       : access && <main className="rd-access"><p className="rd-muted">DIETITIAN ACCESS</p><h1>{access.application ? 'Your application' : 'Apply for RD access'}</h1>
-        <p>RD access requires administrator review. Approval does not grant access to any patient; each patient must separately consent.</p>
+        <p>An administrator reviews your credentials. Each patient must accept your invitation before you can read their record.</p>
+        <button type="button" disabled={saving} onClick={()=>loader.current.refresh()}>Refresh access status</button>
+        {access.application?.status==='pending' && <p role="status">Your application is awaiting review. You can return here to check the decision.</p>}
         <dl><dt>Email</dt><dd>{access.email || 'No email on this account'} — {access.emailVerified ? 'Verified' : 'Not verified'}</dd><dt>Application</dt><dd>{access.application?.status || 'Not submitted'}</dd><dt>Qualification check</dt><dd>{access.application?.qualification_checked ? 'Recorded by administrator' : 'Not recorded'}</dd></dl>
         <p className="rd-muted">Email verification is not qualification verification. Do not submit identity documents or patient information.</p>
         {(!access.application || ['pending','rejected'].includes(access.application.status)) && <form onSubmit={e => { e.preventDefault(); act('submit', { ...Object.fromEntries(RD_IDENTITY_FIELDS.map(([key]) => [key, draft[key] ?? access.application?.[key] ?? ''])), version: access.application?.version }); }}>

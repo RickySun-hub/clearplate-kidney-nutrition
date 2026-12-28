@@ -25,6 +25,12 @@ export default function UsdaFoodModal({ open, onClose, onAdd }) {
   const [notes, setNotes] = useState('');
   const [searched, setSearched] = useState(false);
   const pending = useRef(false);
+  const searchRequest = useRef(null);
+  const saving = useRef(false);
+  const cancelSearch = () => {
+    searchRequest.current?.abort();
+    searchRequest.current = null;
+  };
   const selection = useRef(null);
   if (!selection.current) selection.current = createUsdaSelection({
     onStart: () => { pending.current=true; setBusy(true); setFood(null); setGrams(''); setQuantity(''); setPortionIndex(''); setMatchConfirmed(false); setError(''); },
@@ -32,8 +38,17 @@ export default function UsdaFoodModal({ open, onClose, onAdd }) {
     onError: setError,
     onEnd: () => { pending.current=false; setBusy(false); },
   });
-  useEffect(() => { if (!open) { selection.current.cancel(); pending.current=false; setBusy(false); } return () => selection.current.cancel(); }, [open]);
-  const dialogRef = useDialogFocus(open, onClose);
+  useEffect(() => {
+    if (!open) { pending.current = false; setBusy(false); }
+    return () => { cancelSearch(); selection.current.cancel(); };
+  }, [open]);
+  const close = () => {
+    if (saving.current) return;
+    cancelSearch();
+    selection.current.cancel();
+    onClose();
+  };
+  const dialogRef = useDialogFocus(open, close);
   if (!open) return null;
   let portion = null, preview = null;
   if (food) {
@@ -42,15 +57,23 @@ export default function UsdaFoodModal({ open, onClose, onAdd }) {
   async function search(event) {
     event.preventDefault();
     if (pending.current) return;
+    const controller = new AbortController();
+    searchRequest.current = controller;
+    setSearched(false); setSource('');
     selection.current.cancel(); pending.current = true; setBusy(true); setError(''); setFood(null); setResults([]); setMatchConfirmed(false);
     try {
-      const response = await fetch('/api/fdc-search?' + new URLSearchParams({q:query.trim(),pageSize:'20',dataTypes:'Foundation,SR Legacy,Survey (FNDDS),Branded'}));
+      const response = await fetch('/api/fdc-search?' + new URLSearchParams({q:query.trim(),pageSize:'20',dataTypes:'Foundation,SR Legacy,Survey (FNDDS),Branded'}), { signal: controller.signal });
       const data = await response.json();
+      if (controller.signal.aborted) return;
       if (!response.ok) throw new Error(data.error?.message || 'Search unavailable.');
       setResults(data.foods || []); setSearched(true);
       setSource(data.provenance?.live === true ? 'Live USDA search' : data.provenance?.live === false ? 'USDA public download' : 'USDA search · source mode not supplied');
-    } catch (err) { setError(err.message); }
-    finally { pending.current = false; setBusy(false); }
+    } catch (err) { if (!controller.signal.aborted) setError(err.message); }
+    finally {
+      if (searchRequest.current === controller) {
+        searchRequest.current = null; pending.current = false; setBusy(false);
+      }
+    }
   }
   async function save(placeholder = false) {
     if (pending.current) return;
@@ -58,17 +81,17 @@ export default function UsdaFoodModal({ open, onClose, onAdd }) {
     if (!query.trim() || (!placeholder && (!preview || isUnspecifiedFood(food) && !matchConfirmed))) {
       setError(isUnspecifiedFood(food) && !matchConfirmed ? 'Confirm that this unspecified-food estimate fits what you ate.' : 'Choose the food and your eaten household portion or measured grams. You can also save it with unknown nutrients.'); return;
     }
-    pending.current = true; setBusy(true); setError('');
+    pending.current = true; saving.current = true; setBusy(true); setError('');
     try {
       const customFood = placeholder ? {name:query.trim(),...Object.fromEntries(NUTRIENT_KEYS.map(key=>[key,null])),method:'unresolved',methodLabel:'Nutrients not yet available',servingDescription:'Amount not yet measured',grams:null,fdcId:null,sourceSnapshot:null,portionSelection:null} : {...preview,matchConfirmed:true};
       const saved = await onAdd({meal, time, date, servings:1, customFood:{id:`usda-${Date.now()}`,...customFood,notes:notes.trim(),sourceDescription:source}});
       if (saved !== false) { setFood(null); setResults([]); setQuery(''); setNotes(''); onClose(); }
       else setError('Not saved. Review the storage message and try again.');
     } catch { setError('Could not save this food. Please try again.'); }
-    finally { pending.current=false; setBusy(false); }
+    finally { saving.current=false; pending.current=false; setBusy(false); }
   }
   return <div className="modal-backdrop"><section className="custom-food-modal" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="usda-food-title" tabIndex={-1}>
-    <header className="modal-header"><div><h2 id="usda-food-title">Find food with USDA</h2><p>Choose a food that fits its preparation and brand, then tell us how much you ate.</p></div><button type="button" onClick={onClose} disabled={busy} aria-label="Close USDA search">Close</button></header>
+    <header className="modal-header"><div><h2 id="usda-food-title">Find food with USDA</h2><p>Choose a food that fits its preparation and brand, then tell us how much you ate.</p></div><button type="button" onClick={close} disabled={busy && !searchRequest.current} aria-label="Close USDA search">Close</button></header>
     <form onSubmit={search} className="usda-search-form"><label>Food name<input required maxLength={120} value={query} disabled={busy} onChange={e=>{selection.current.cancel();setQuery(e.target.value);setFood(null);setResults([]);setSearched(false);setSource('');}} placeholder="Banana, rice, chicken…" /></label><button className="primary-button" disabled={busy || !query.trim()}>Search</button></form>
     {source && <p>{source}</p>}
     <div className="usda-search-results">{results.map(item=><button type="button" key={item.fdcId} aria-pressed={food?.fdcId===item.fdcId} disabled={busy} onClick={()=>selection.current.select(item)}><strong>{item.description}</strong><span>{item.dataType} · FDC {item.fdcId}{isUnspecifiedFood(item) ? ' · Unspecified-food estimate: please confirm' : ''}</span></button>)}</div>

@@ -58,3 +58,27 @@ test("unavailable cross-tab locking fails closed instead of racing", async () =>
   await assert.rejects(saveSnapshot(storage, undefined, "app", "previous", {}), /locking/);
   assert.equal(storage.getItem("app"), "previous");
 });
+
+test('preview saves use the origin lock, monotone revisions and a matching baseline', async () => {
+  const { savePreviewRecord } = await import('./storage.js');
+  const { storage, locks } = fixture();
+  const first = { entries: [{id:'first'}] }, second = { entries:[{id:'second'}] };
+  const results = await Promise.allSettled([first, second].map(record => savePreviewRecord(storage, locks, 'preview', null, record)));
+  assert.deepEqual(results.map(result => result.status), ['fulfilled', 'rejected']);
+  assert.match(results[1].reason.message,/another tab/);
+  const current = results[0].value;
+  assert.deepEqual(current.record, first);
+  const newer = await savePreviewRecord(storage, locks, 'preview', current.updated_at, second);
+  assert.ok(Date.parse(newer.updated_at) > Date.parse(current.updated_at));
+  await assert.rejects(savePreviewRecord(storage, locks, 'preview', current.updated_at, first), /another tab/);
+  assert.deepEqual(JSON.parse(storage.getItem('preview')), newer);
+});
+
+test('preview refuses to overwrite unreadable local data', async () => {
+  const { savePreviewRecord } = await import('./storage.js');
+  for (const raw of ['{broken','{}','null']) {
+    const { storage, locks } = fixture(raw);
+    await assert.rejects(savePreviewRecord(storage, locks, 'preview', null, {}), /unreadable/);
+    assert.equal(storage.getItem('preview'), raw);
+  }
+});

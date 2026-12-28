@@ -70,17 +70,25 @@ export function savedIdeaCeilings(profile = {}) {
   return ceilings;
 }
 
-/** Recipe inspiration only. No today totals, serving optimization, clinical
- * targets or food records are created here. Saved ceilings compare one source
- * serving; the UI asks users to confirm what they actually ate before logging.
- */
-export function getMealIdeas({ recipes = [], recipeDetails = {}, profile = {}, metadataById = {}, limit = 3 } = {}) {
+// Compare one source serving against saved maxima only. For foods with an
+// estimate range, compare against its upper end. Never fill gaps with zero.
+export function getMealIdeas({ recipes = [], recipeDetails = {}, profile = {}, metadataById = {}, limit = 3, today } = {}) {
   if (profileRestrictions(profile) === null) return { status: 'needs-preferences', recipes: [], targetCount: 0 };
   const ceilings = savedIdeaCeilings(profile);
   const diet = normalize(profile.dietPreference || profile.diet || 'none');
   if (!['none', 'no preference', 'omnivore', 'regular', 'vegetarian', 'vegan'].includes(diet)
     || (Array.isArray(profile.dietaryRestrictions) && profile.dietaryRestrictions.length)) {
     return { status: 'needs-preferences', recipes: [], targetCount: Object.keys(ceilings).length };
+  }
+  if (today) {
+    const missing = [];
+    for (const key of Object.keys(ceilings)) {
+      const coverage = today.coverage[key];
+      const used = Object.hasOwn(today.upper, key) ? today.upper[key] : coverage?.total;
+      if (!coverage?.complete || !hasNumber(used)) missing.push(key);
+      else ceilings[key] = Math.max(0, ceilings[key] - used);
+    }
+    if (missing.length) return { status: 'incomplete', missing, recipes: [], targetCount: Object.keys(ceilings).length };
   }
   const ranked = recipes.filter((recipe) => {
     const detail = recipeDetails[recipe.id];

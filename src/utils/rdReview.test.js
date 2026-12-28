@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isEstimatedFoodEntry, reviewDays, reviewDateRange, reviewQuality } from './rdReview.js';
+import { isEstimatedFoodEntry, rankNutrientSources, reviewDays, reviewDateRange, reviewQuality } from './rdReview.js';
 import { daySignature } from './recording.js';
 const profile = { sodiumTargetMg: 2000, proteinMinG: 50, proteinMaxG: 70 };
 const date = '2026-10-10';
@@ -64,4 +64,47 @@ test('saved ingredient and USDA estimates remain classified as estimates in hist
   assert.equal(isEstimatedFoodEntry(items[3]), false);
   assert.equal(isEstimatedFoodEntry({ source: 'custom', customFood: { fdcId: 123 } }), true);
   assert.equal(isEstimatedFoodEntry({ source: 'recipe', recipeId: 'missing' }), false);
+});
+
+test('ranks the recorded sodium per meal and per food, keeping partial records and known zero distinct', () => {
+  const row = (meal, name, sodium, servings = 1) => ({ meal, name, servings, nutrients: { sodium } });
+  const groups = rankNutrientSources([
+    row(null, 'Unmatched food', null),
+    row('Snack', 'Water', 0),
+    row('Dinner', 'Bread', 30),
+    row('Lunch', 'Rice', 120),
+    row('Dinner', 'Soup', 200, 0.5),
+    row('Dinner', 'Unmeasured sauce', null),
+  ], 'sodium');
+  assert.deepEqual(groups.map(g => [g.name, g.subtotal, g.knownCount]), [
+    ['Dinner', 230, 2], ['Lunch', 120, 1], ['Snack', 0, 1], ['Unspecified', null, 0],
+  ]);
+  assert.deepEqual(groups[0].foods.map(f => [f.name, f.amount, f.servings]), [
+    ['Soup', 200, 0.5], ['Bread', 30, 1], ['Unmeasured sauce', null, 1],
+  ]);
+  assert.deepEqual(rankNutrientSources([], 'sodium'), []);
+});
+
+test('fluid-only days show logged drinks without implying a complete food record', () => {
+  const date = '2026-12-01';
+  const fluids = [{ id: 'a', amountMl: 240 }, { id: 'b', entryId: 'soup', amountMl: 100 }];
+  const days = reviewDays([], {}, {}, { [date]: { fluids } }, date, '2026-12-02');
+  assert.equal(days[0].fluidMl, 240);
+  assert.equal(days[0].confirmedComplete, false);
+  assert.equal(days[1].fluidMl, null);
+  const [withMeal] = reviewDays([{ id: 'soup', date }], {}, {}, { [date]: { fluids } }, date, date);
+  assert.equal(withMeal.fluidMl, 340);
+});
+
+test('changing the nutrient ranks recorded amounts in its own unit and hides added salt', () => {
+  const rows = [
+    { meal: 'Dinner', nutrients: { sodium: 206.25, protein: 1.25 }, sodiumFromAddedSalt: 143.75 },
+    { meal: 'Lunch', nutrients: { sodium: 80, protein: 5 } },
+    { meal: 'Snack', nutrients: { protein: 0 } },
+    { meal: 'Breakfast', nutrients: {} },
+  ];
+  const groups = rankNutrientSources(rows, 'protein');
+  assert.deepEqual(groups.map(g => g.subtotal), [5, 1.25, 0, null]);
+  assert.equal(groups[1].foods[0].sodiumFromAddedSalt, null);
+  assert.equal(rankNutrientSources(rows, 'sodium')[0].foods[0].sodiumFromAddedSalt, 143.75);
 });

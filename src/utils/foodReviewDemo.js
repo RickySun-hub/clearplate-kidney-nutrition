@@ -1,3 +1,4 @@
+import { normalizeBarcode } from './barcode.js';
 import { NUTRIENT_KEYS } from './nutrientCatalog.js';
 
 // Synthetic memory-only protocol simulator. This module never authenticates,
@@ -27,9 +28,10 @@ function checkedFood(value) {
       || typeof value.name !== 'string' || !value.name.trim() || value.name.trim().length > 150
       || typeof value.servingDescription !== 'string' || !value.servingDescription.trim() || value.servingDescription.trim().length > 200
       || typeof value.brand !== 'string' || value.brand.length > 150
-      || typeof value.barcode !== 'string' || (value.barcode !== '' && !/^(\d{8}|\d{12}|\d{13}|\d{14})$/.test(value.barcode))
+      || typeof value.barcode !== 'string'
       || !object(value.nutrients) || Object.entries(value.nutrients).some(([key, amount]) => !NUTRIENT_KEYS.includes(key)
         || (amount !== null && (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0)))) throw Error('Invalid food fields');
+  if (value.barcode) normalizeBarcode(value.barcode);
   return clone(value);
 }
 
@@ -84,6 +86,7 @@ export function createFoodReviewDemo({ reviewer = false, accountId, store = crea
       }
       if (!['approve', 'needs-info', 'reject', 'merge'].includes(action) || !isReviewer) throw Error('Reviewed dietitian access required');
       const row = state.submissions.get(payload.id);
+      if (row?.owner_id === actor) throw Error('An independent reviewer is required.');
       if (!row || !['pending', 'needs-info'].includes(row.status) || row.version !== payload.version) throw Error('Submission changed; reload');
       const reason = String(payload.reason ?? '').trim();
       if (!reason || reason.length > 1000) throw Error('Enter a review note');

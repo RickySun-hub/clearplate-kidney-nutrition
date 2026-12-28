@@ -1,3 +1,4 @@
+import { useVoiceAvailability } from '../hooks/useVoiceAvailability';
 import { useEffect, useRef, useState } from 'react';
 import { parseNutrientValues, formatAmount } from '../utils/nutrition';
 import './VoiceAssistant.css';
@@ -36,8 +37,8 @@ export default function VoiceAssistant({ recipes = [], recipeDetails = {}, profi
       setMessage(status==='not-eaten'?'Saved: you said you did not eat this meal.':'Meal review saved.');
     } catch {setMessage('Could not save the meal status. Please retry.');} finally {turnBusy.current=false;setPending(false);}
   }
-  const [available, setAvailable] = useState(false);
-  const [message, setMessage] = useState('Checking voice availability…');
+  const { available, checking, message: availabilityMessage } = useVoiceAvailability(accessToken);
+  const [message, setMessage] = useState('');
   const [transcript, setTranscript] = useState('');
   const [draft, setDraft] = useState(null);
   const [nutrients, setNutrients] = useState(emptyNutrients);
@@ -87,11 +88,12 @@ export default function VoiceAssistant({ recipes = [], recipeDetails = {}, profi
   useEffect(() => { setStep(0); }, [recipe?.id]);
   useEffect(() => {
     alive.current = true;
-    const sessionGeneration = ++generation.current;
-    setConversation([]); setMealTime(''); clearMatches(); setAvailable(false); setDraft(null); setTranscript(''); setRecording(false); setPaused(false); setPending(false);
-    fetch('/api/voice-status', { signal: AbortSignal.timeout(15000), headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} }).then(response => response.json()).then(data => { if (alive.current && generation.current === sessionGeneration) { setAvailable(data.available === true); setMessage(data.available ? 'Choose an option or start talking.' : (data.message || data.error?.message || 'Sign in with a verified account to use AI voice. Manual logging is always available.')); } }).catch(() => { if (alive.current && generation.current === sessionGeneration) setMessage('Could not check AI voice. Reload to retry, or type and create a manual draft.'); });
+    generation.current++;
     return () => { foodSelection.current.cancel(); alive.current = false; generation.current++; cancelled.current = true; clearTimeout(timer.current); stopMeter(); if (recorder.current && recorder.current.state !== 'inactive') recorder.current.stop(); stream.current?.getTracks().forEach(track => track.stop()); window.speechSynthesis?.cancel(); };
-  }, [accessToken]);
+  }, []);
+  useEffect(() => {
+    if (!available && !checking && logOnly) setTyping(true);
+  }, [available, checking, logOnly]);
   function speak(text) { if (speech && window.speechSynthesis) { window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance(text)); } }
   function navigate(command) {
     if (!steps.length) { setMessage('Source cooking instructions are unavailable for this recipe.'); return; }
@@ -227,9 +229,9 @@ export default function VoiceAssistant({ recipes = [], recipeDetails = {}, profi
       {!!conversation.length && <details><summary>Conversation for this food</summary>{conversation.map((t,i)=><p key={i}><strong>{t.role==='user'?'You':'Nepholio'}:</strong> {t.content}</p>)}</details>}
       <div className="voice-actions"><button type="button" disabled={pending || recording || liveBusy || !!draft} onClick={()=>finishMeal('reviewed')}>Meal finished</button><button type="button" disabled={pending || recording || liveBusy || !!draft || entries.some(e=>e.date===date && e.meal===meal)} onClick={()=>finishMeal('not-eaten')}>I did not eat this meal</button><button type="button" disabled={pending || recording || liveBusy} onClick={()=>chooseMeal(MEALS[(MEALS.indexOf(meal)+1)%MEALS.length])}>Skip for now</button></div>
     </div>}
-    {!liveBusy && ((!available && !fullScreen) || typing || draft) && <p className="voice-status" role="status">{message}</p>}
-    {logOnly && !available && !fullScreen && <div className="voice-unavailable"><Mic size={36} aria-hidden="true" /><strong>Microphone is off</strong><span>Voice service is unavailable. You can type a description or close this panel and choose a food.</span></div>}
-    {!recipe && (available || fullScreen) && <LiveVoice immersive={fullScreen} key={`${meal}-${liveVersion}`} accessToken={accessToken} meal={meal} mode={mode} recipes={recipes} recipeDetails={recipeDetails} entries={entries} date={date} profile={profile} conversation={conversation} disabled={pending} autoStart={fullScreen ? autoStart && liveVersion===0 : !logOnly && ((autoStart && liveVersion===0)||mode!=='choose')} onSaveMeal={onSaveMeal} onBusy={setLiveBusy} onReview={turns=>{setMode(logOnly ? 'log' : 'choose');setTyping(true);setConversation(turns);setLiveVersion(v=>v+1);interpret({transcript:"Prepare a draft of the first food described in the conversation. Keep other foods in the transcript for separate review; do not combine foods. Do not invent missing details."},turns);}} />}
+    {!liveBusy && (message || availabilityMessage) && <p className="voice-status" role="status">{message || availabilityMessage}</p>}
+    {logOnly && !available && !checking && <div className="voice-unavailable"><Mic size={36} aria-hidden="true" /><strong>Microphone is off</strong><span>Voice service is unavailable. You can type a description or close this panel and choose a food.</span></div>}
+    {!recipe && available && <LiveVoice immersive={fullScreen} key={`${meal}-${liveVersion}`} accessToken={accessToken} meal={meal} mode={mode} recipes={recipes} recipeDetails={recipeDetails} entries={entries} date={date} profile={profile} conversation={conversation} disabled={pending} autoStart={fullScreen ? autoStart && !typing && !transcript && liveVersion===0 : !logOnly && ((autoStart && liveVersion===0)||mode!=='choose')} onSaveMeal={onSaveMeal} onBusy={setLiveBusy} onReview={turns=>{setMode(logOnly ? 'log' : 'choose');setTyping(true);setConversation(turns);setLiveVersion(v=>v+1);interpret({transcript:"Prepare a draft of the first food described in the conversation. Keep other foods in the transcript for separate review; do not combine foods. Do not invent missing details."},turns);}} />}
     <div hidden={!recipe} className={`voice-composer ${paused ? 'is-paused' : ''}`}>
       <button className="voice-mic" type="button" aria-label="Start microphone" disabled={!available || pending || recording} onClick={start}><Mic size={44} strokeWidth={1.8} /></button>
       <div className="voice-recording-label"><strong>{pending ? 'Please wait…' : recording ? paused ? 'Paused' : 'Listening…' : 'Tap to speak'}</strong><span>{recording ? `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}` : 'Up to 60 seconds'}</span></div>

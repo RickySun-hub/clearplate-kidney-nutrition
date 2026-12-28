@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { recipeRecordingBase, customizeRecipe, ingredientAmount } from './recipeRecording.js';
+import { recipeRecordingBase, customizeRecipe, ingredientAmount, applyCookingSalt } from './recipeRecording.js';
 import { detailedNutritionFor, mealTotals } from './nutrition.js';
 import { editFoodEntry } from './entryEditing.js';
 import { validateCareRecord } from './careCloud.js';
@@ -62,4 +62,44 @@ test('imported recipe ingredients remain editable without inventing nutrient mat
   const adjusted=customizeRecipe(base,{0:{amount:80,unit:'g'},1:{amount:50,unit:'g'}});
   assert.equal(adjusted.calories,null);
   assert.equal(adjusted.grams,130);
+});
+
+const pot = { teaspoons: 0.5, scope: 'batch', batchServings: 4, eatenServings: 0.5 };
+const soup = { ...recipe, name: 'Soup', sodium: 120 };
+
+test('four-serving soup: batch salt is apportioned once, portion salt stays entirely with the bowl', () => {
+  const base = recipeRecordingBase(soup, details, audit, foods);
+  const batch = applyCookingSalt(base, pot);
+  const bowl = applyCookingSalt(batch, { ...pot, scope: 'portion' });
+  assert.equal(mealTotals([{ source: 'custom', customFood: batch, servings: 0.5 }], {}).sodium, 60 + 143.75);
+  assert.equal(detailedNutritionFor(bowl, 0.5).sodium, 60 + 1150);
+  assert.equal(applyCookingSalt(bowl, { ...pot, teaspoons: 0 }).sodium, 120);
+  assert.equal(base.sodium, 120);
+  assert.equal(bowl.protein, base.protein);
+});
+
+test('record validation and portion or ingredient corrections preserve salt evidence without double counting', () => {
+  const base = recipeRecordingBase(soup, details, audit, foods);
+  const food = applyCookingSalt(base, { ...pot, scope: 'portion' });
+  const entry = { id: 'soup', date: '2026-11-21', meal: 'Dinner', source: 'custom', customFood: food, servings: 0.5 };
+  const saved = validateCareRecord({ profile: {}, entries: [entry], dayRecords: {} }).entries[0];
+  assert.throws(() => editFoodEntry(saved, { date: saved.date, meal: 'Dinner', unit: 'servings', amount: 5 }, {}, saved.date), /exceeds the cooking batch/);
+  const edited = editFoodEntry(saved, { date: saved.date, meal: 'Dinner', unit: 'servings', amount: 1 }, {}, saved.date);
+  assert.equal(detailedNutritionFor(edited.customFood, 1).sodium, 120 + 1150);
+  assert.equal(edited.customFood.recipeCustomization.cookingSalt.eatenServings, 1);
+  const ingredientsEdited = customizeRecipe(edited.customFood, { 0: { amount: 80, unit: 'g' } });
+  assert.equal(ingredientsEdited.sodium, 16 + 1150);
+  assert.equal(customizeRecipe(ingredientsEdited, {}).sodium, 120 + 1150);
+  assert.equal(saved.customFood.sodium, 120 + 2300);
+});
+
+test('salt cannot turn a missing base sodium estimate into a known total or accept invalid measures', () => {
+  const unknown = recipeRecordingBase({ ...soup, sodium: null }, details, audit, foods);
+  const adjusted = applyCookingSalt(unknown, pot);
+  assert.equal(adjusted.sodium, null);
+  assert.equal(adjusted.recipeCustomization.cookingSalt.sodiumMgPerServing, 287.5);
+  assert.throws(() => applyCookingSalt(unknown, { ...pot, scope: 'pinch' }));
+  assert.throws(() => applyCookingSalt(unknown, { ...pot, batchServings: 0 }));
+  assert.throws(() => applyCookingSalt(unknown, { ...pot, eatenServings: NaN }));
+  assert.throws(() => applyCookingSalt(unknown, { ...pot, teaspoons: -0.5 }));
 });

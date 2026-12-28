@@ -1,6 +1,6 @@
 // Presentation state only. All data access remains subject to careCloud and server RLS.
 export function patientDirectory(patients, invitations, accountId) {
-  const connected = invitations.filter(i => i.reader_id === accountId && i.status === 'accepted' && i.active && i.owner_id);
+  const connected = invitations.filter(i => i.reader_id === accountId && i.status === 'accepted' && i.reviewed_sender !== false && i.active && i.owner_id);
   const result = new Map(patients.map(p => [p.owner_id, { ...p, email: connected.find(i => i.owner_id === p.owner_id)?.recipient_email || '', noRecord: false }]));
   for (const i of connected) if (!result.has(i.owner_id)) result.set(i.owner_id, {
     owner_id: i.owner_id, profile: { name: i.patient_name || '' }, email: i.recipient_email || '', updated_at: null, noRecord: true,
@@ -53,8 +53,11 @@ export function createPatientReview(client, onState) {
         if (disposed || version !== refreshVersion) return;
         emit({ patients, invitations, loading: false, error: '' });
         const id = state.selectedId;
-        if (id && !patients.some(p => p.owner_id === id)) { close(); emit({ error: 'This patient file is no longer available to your account.' }); }
-        else if (id && !state.opening) await read(id, ++selection);
+        const selected = id && patients.find(p => p.owner_id === id);
+        if (id && !selected) { close(); emit({ error: 'This patient file is no longer available to your account.' }); }
+        else if (id && !state.opening && (!state.record || !selected.updated_at || selected.updated_at !== state.updatedAt)) {
+          await read(id, ++selection);
+        }
       } catch (error) {
         if (disposed || version !== refreshVersion) return;
         close(); emit({ patients: [], invitations: [], loading: false, error: error.message || 'Could not refresh patient access.' });

@@ -43,12 +43,26 @@ test("day confirmation survives reload but invalidates after a meal edit", () =>
   assert.equal(isDayComplete(records, [...entries, { id: "other", date: "2026-09-05" }], date), true);
 });
 
+test('confirmation survives reordered JSON keys and reads previous compact signatures', () => {
+  const date = '2026-09-06';
+  const entries = [{ id: '1', date, servings: 1 }];
+  const old = { [date]: { completedAt: date, signature: 'v2:45:200761ff2805d058c1b9519cc9bbe03b' } };
+  assert.equal(isDayComplete(old, entries, date), true);
+  assert.equal(isDayComplete(old, [{ ...entries[0], servings: 2 }], date), false);
+  const original = [{ ...entries[0], customFood: { name: 'Soup', sodium: 111 } }];
+  const record = { [date]: { completedAt: date, signature: daySignature(original, date) } };
+  const reordered = [{ date, customFood: { sodium: 111, name: 'Soup' }, servings: 1, id: '1' }];
+  assert.equal(isDayComplete(record, reordered, date), true);
+  reordered[0].customFood.sodium++;
+  assert.equal(isDayComplete(record, reordered, date), false);
+});
+
 test('compact confirmation detects time, meal, ingredient and ordering changes while preserving legacy confirmations', () => {
   const date = '2026-10-20';
   const entries = [{ id: 'first', date, time: '12:30', meal: 'Lunch', servings: 0.8, customFood: { recipeCustomization: { overrides: { 0: { amount: 80, unit: 'g' } } } } }, { id: 'second', date, servings: 1 }];
   const signature = daySignature(entries, date);
   const record = { [date]: { completedAt: date + 'T20:00:00Z', signature } };
-  assert.match(signature, /^v2:\d+:[0-9a-f]{32}$/);
+  assert.match(signature, /^v3:\d+:[0-9a-f]{32}$/);
   assert.ok(signature.length < 60);
   assert.equal(isDayComplete(record, JSON.parse(JSON.stringify(entries)), date), true);
   const legacy = { [date]: { ...record[date], signature: JSON.stringify(entries) } };

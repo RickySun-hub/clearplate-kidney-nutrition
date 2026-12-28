@@ -28,7 +28,7 @@ test('unknown preferences, custom restrictions, incomplete and compound ingredie
   assert.equal(recipeRestrictionStatus(detail(['1 carrot']), { ...profile, intolerancesStatus: 'listed', intolerances: [] }), 'unknown');
 });
 
-test('saved ceilings exclude unknown nutrition, preserve true zero and never calculate a remaining-day budget', () => {
+test('saved ceilings exclude unknown nutrition, preserve true zero without a daily filter', () => {
   const foods = [recipe('zero', 'Entrees', { sodium: 0 }), recipe('unknown', 'Grains', { sodium: null }), recipe('over', 'Sides', { sodium: 101 }), recipe('within', 'Grains', { sodium: 90 })];
   const details = Object.fromEntries(foods.map((food) => [food.id, detail(['1 cup rice'])]));
   const result = getMealIdeas({ recipes: foods, recipeDetails: details, profile: { ...profile, sodiumTargetMg: 100 } });
@@ -36,6 +36,23 @@ test('saved ceilings exclude unknown nutrition, preserve true zero and never cal
   assert.equal(result.targetCount, 1);
   assert.deepEqual(savedIdeaCeilings({ sodiumTargetMg: 2000, nutrientTargets: { sodium: { max: 1500 }, protein: { max: 70 } }, proteinMaxG: 60 }), { sodium: 1500, protein: 60 });
   assert.equal(getMealIdeas({ recipes: foods, recipeDetails: details, profile: { ...profile, nutrientTargets: { potassium: { max: 300 } } } }).status, 'empty');
+});
+
+test('daily filter uses upper estimates, ignores minima and refuses incomplete totals', () => {
+  const options = {
+    recipes: [recipe('rice', 'Grains', { sodium: 90 })],
+    recipeDetails: { rice: detail(['1 cup rice']) },
+    profile: { ...profile, sodiumTargetMg: 100, nutrientTargets: { protein: { min: 50 } } },
+  };
+  const ideas = (upper, complete = true) => getMealIdeas({ ...options, today: {
+    coverage: { sodium: { complete, total: 8 } }, upper: { sodium: upper },
+  } });
+  assert.equal(ideas(10).status, 'ready');
+  assert.equal(ideas(10.001).status, 'empty');
+  assert.equal(ideas(110).status, 'empty');
+  assert.deepEqual(ideas(0, false).missing, ['sodium']);
+  assert.equal(ideas(null).status, 'incomplete');
+  assert.equal(getMealIdeas(options).status, 'ready');
 });
 
 test('ideas keep original recipe identity, do not mutate catalog/profile and vary categories', () => {

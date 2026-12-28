@@ -1,3 +1,5 @@
+// Historical CLI fixture for the former UI. Use scripts/browser-journal.mjs,
+// scripts/browser-food-log.mjs and scripts/browser-reviewed-care.mjs for the current app.
 async(page)=>{
 await page.goto('about:blank');await page.unrouteAll({behavior:'wait'});
 const owner='11111111-1111-4111-8111-111111111111';let row=null;const reader='22222222-2222-4222-8222-222222222222';let current=owner,granted=false;

@@ -1,5 +1,5 @@
 import { ArrowLeft, Check, FileQuestion, Info, Minus, Plus } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { recipeImages } from "../data/seed";
 import { formatAmount, nutritionFor } from "../utils/nutrition";
 import { formatHouseholdIngredient, parseIngredient } from "../utils/ingredients";
@@ -7,18 +7,23 @@ import recipeMetadata from "../data/recipeMetadata.json";
 import recipeAudits from "../data/usdaRecipeAudit.json";
 import RecipeNutritionAudit, { formatAuditGrams } from "./RecipeNutritionAudit";
 
-export default function RecipeDetailView({ recipe, details, servings = 1, backLabel = "today’s meals", onBack }) {
-  const [cookServings, setCookServings] = useState(servings);
+const CookedMealDialog = lazy(() => import("./CookedMealDialog"));
+
+export default function RecipeDetailView({ recipe, details, servings = 1, entry, onRecord, saveError, backLabel = "today’s meals", onBack }) {
+  const initialBatch = entry?.customFood?.recipeCustomization?.cookingSalt?.batchServings || Math.max(servings, details?.servings || 1);
+  const [cookServings, setCookServings] = useState(initialBatch);
+  const [recording, setRecording] = useState(false);
   const [ingredientUnits, setIngredientUnits] = useState("household");
   const [checkedIngredients, setCheckedIngredients] = useState([]);
   const [reviewedIngredients, setReviewedIngredients] = useState(null);
 
   useEffect(() => {
-    setCookServings(servings);
+    setCookServings(initialBatch);
+    setRecording(false);
     setCheckedIngredients([]);
     setReviewedIngredients(null);
     window.scrollTo({ top: 0, behavior: "auto" });
-  }, [recipe, servings]);
+  }, [recipe, initialBatch]);
 
   const scaledIngredients = useMemo(() => {
     if (!details?.servings) return [];
@@ -34,7 +39,8 @@ export default function RecipeDetailView({ recipe, details, servings = 1, backLa
 
   const nutrients = nutritionFor(recipe, 1);
   const batchNutrients = nutritionFor(recipe, cookServings);
-  const eatenNutrients = nutritionFor(recipe, servings);
+  const eatenNutrients = nutritionFor(entry?.customFood ?? recipe, servings);
+  const salt = entry?.customFood?.recipeCustomization?.cookingSalt;
   const image = recipeImages[recipe.id];
   const scaleFactor = details?.servings > 0 ? cookServings / details.servings : 1;
   const toggleIngredient = (index) => {
@@ -70,7 +76,9 @@ export default function RecipeDetailView({ recipe, details, servings = 1, backLa
           <div><strong>{formatAmount(nutrients.potassium, 1)} mg</strong><span>potassium</span></div>
         </section>
 
-        <p className="scaling-note">Eating / meal portion: {formatAmount(servings, 1)} serving{servings === 1 ? "" : "s"} · {formatAmount(eatenNutrients.calories, 1)} kcal · {formatAmount(eatenNutrients.sodium, 1)} mg sodium · {formatAmount(eatenNutrients.protein, 1)} g protein · {formatAmount(eatenNutrients.potassium, 1)} mg potassium. Cooking batch changes do not update this portion or saved meals.</p>
+        <p className="scaling-note">{entry ? "Recorded portion" : "Meal portion"}: {formatAmount(servings, 2)} serving{servings === 1 ? "" : "s"} · {formatAmount(eatenNutrients.calories, 1)} kcal · {formatAmount(eatenNutrients.sodium, 2)} mg sodium · {formatAmount(eatenNutrients.protein, 1)} g protein · {formatAmount(eatenNutrients.potassium, 1)} mg potassium.
+          {salt?.teaspoons > 0 && <> Extra table salt: {formatAmount(salt.teaspoons, 3)} tsp {salt.scope === 'batch' ? `across ${formatAmount(salt.batchServings, 2)} servings` : 'in your portion'} ({formatAmount(salt.sodiumMgPerServing * servings, 2)} mg sodium in your portion).</>}
+          {' '}Changing the cooking batch keeps this portion unchanged until you save.</p>
 
         <RecipeNutritionAudit recipe={recipe} cookServings={details ? cookServings : null} onIngredientsCalculated={setReviewedIngredients} />
 
@@ -99,7 +107,7 @@ export default function RecipeDetailView({ recipe, details, servings = 1, backLa
                 {scaledIngredients.map((ingredient, index) => ingredient.original.endsWith(":") ? (
                   <h3 key={`${ingredient.original}-${index}`}>{ingredient.original}</h3>
                 ) : (
-                  <button className={checkedIngredients.includes(index) ? "checked" : ""} type="button" key={`${ingredient.original}-${index}`} onClick={() => toggleIngredient(index)}>
+                  <button aria-pressed={checkedIngredients.includes(index)} className={checkedIngredients.includes(index) ? "checked" : ""} type="button" key={`${ingredient.original}-${index}`} onClick={() => toggleIngredient(index)}>
                     <span>{checkedIngredients.includes(index) && <Check size={14} strokeWidth={2.5} />}</span>
                     <b>{ingredientUnits === "grams" && formatAuditGrams(ingredient.auditIngredient, scaleFactor) !== "Unknown grams"
                       ? <>{formatAuditGrams(ingredient.auditIngredient, scaleFactor)} · {ingredient.metricFoodText}{/^Juice|^Zest/i.test(ingredient.original) ? " (juice / zest)" : ""}</>
@@ -114,6 +122,7 @@ export default function RecipeDetailView({ recipe, details, servings = 1, backLa
               <ol className="cooking-steps">
                 {details.steps.map((step, index) => <li key={`${step}-${index}`}><span>{index + 1}</span><p>{step}</p></li>)}
               </ol>
+              <button type="button" className="primary-button" onClick={() => setRecording(true)}>{entry ? 'Update this food record' : 'Record what I ate'}</button>
               {(details.notes || details.servingSuggestion) && (
                 <div className="recipe-notes">
                   {details.notes && <div><strong>Notes</strong><p>{details.notes}</p></div>}
@@ -138,6 +147,7 @@ export default function RecipeDetailView({ recipe, details, servings = 1, backLa
           </section>
         )}
       </article>
+      {recording && <Suspense fallback={<p role="status">Opening meal editor…</p>}><CookedMealDialog recipe={recipe} details={details} entry={entry} batchServings={cookServings} saveError={saveError} onClose={() => setRecording(false)} onSave={onRecord} /></Suspense>}
     </main>
   );
 }

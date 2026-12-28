@@ -76,10 +76,13 @@ function NutritionCard({ label, value, progress, status }) {
   );
 }
 
-export default function HistoryView({ entries, recipesById, profile: currentProfile, dayRecords = {}, onEdit, onSaveFluids }) {
+export default function HistoryView({ entries, recipesById, profile: currentProfile, dayRecords = {}, onEdit, onSaveFluids, onToggleComplete }) {
   const today = localDateKey();
-  const weekStart = new Date(); weekStart.setDate(weekStart.getDate() - 6);
-  const recentDays = reviewDays(entries, recipesById, currentProfile, dayRecords, localDateKey(weekStart), today);
+  const recentDays = useMemo(() => {
+    const weekStart = dateFromKey(today);
+    weekStart.setDate(weekStart.getDate() - 6);
+    return reviewDays(entries, recipesById, currentProfile, dayRecords, localDateKey(weekStart), today);
+  }, [entries, recipesById, currentProfile, dayRecords, today]);
   const latestLoggedDate = useMemo(
     () => entries.reduce((latest, entry) => (entry.date > latest ? entry.date : latest), ""),
     [entries],
@@ -87,35 +90,42 @@ export default function HistoryView({ entries, recipesById, profile: currentProf
   const initialDate = entries.some((entry) => entry.date === today) ? today : (latestLoggedDate || today);
   const [selectedDate, setSelectedDate] = useState(initialDate);
   const [visibleMonth, setVisibleMonth] = useState(() => monthStartFor(initialDate));
-  const selectedComplete = isDayComplete(dayRecords, entries, selectedDate);
   const profile = profileForDate(currentProfile, dayRecords, selectedDate, today);
   const preferences = normalizeNutrientPreferences(profile);
-  const review = reviewDays(entries, recipesById, currentProfile, dayRecords, selectedDate, selectedDate)[0];
 
   const entriesByDate = useMemo(() => entries.reduce((byDate, entry) => {
     (byDate[entry.date] ??= []).push(entry);
     return byDate;
   }, {}), [entries]);
 
-  const dayReports = useMemo(() => Object.fromEntries(Object.entries(entriesByDate).map(([dateKey, items]) => {
-    const totals = mealTotals(items, recipesById);
-    const coverage = nutrientCoverage(items, recipesById);
-    const complete = isDayComplete(dayRecords, entries, dateKey);
-    const estimated = items.some(item => isEstimatedFoodEntry(item, recipesById));
-    const targets = profileForDate(currentProfile, dayRecords, dateKey, today);
-    const trackedComplete = normalizeNutrientPreferences(targets).trackedNutrients.every(key => coverage[key].complete);
-    return [dateKey, {
-      items,
-      totals,
-      coverage,
-      status: complete && !estimated && trackedComplete ? historyDayStatus(totals, items.length, targets) : "review",
-    }];
-  })), [entriesByDate, currentProfile, recipesById, dayRecords, entries, today]);
-
   const calendarCells = useMemo(
     () => buildCalendarMonth(visibleMonth.getFullYear(), visibleMonth.getMonth()),
     [visibleMonth],
   );
+  const review = useMemo(() => reviewDays(entriesByDate[selectedDate] || [], recipesById, currentProfile,
+    dayRecords, selectedDate, selectedDate)[0], [entriesByDate, recipesById, currentProfile, dayRecords, selectedDate, today]);
+  const selectedComplete = review?.confirmedComplete;
+  const calendarDates = useMemo(() => calendarCells.filter(Boolean).map(cell => cell.dateKey), [calendarCells]);
+  const outsideMonth = calendarDates.includes(selectedDate) ? null : selectedDate;
+  const dayReports = useMemo(() => {
+    const visible = outsideMonth ? [...calendarDates, outsideMonth] : calendarDates;
+    return Object.fromEntries(visible.filter(date => entriesByDate[date]).map(dateKey => {
+      const items = entriesByDate[dateKey];
+      const coverage = nutrientCoverage(items, recipesById);
+      const totals = Object.fromEntries(Object.entries(coverage).map(([key, value]) => [key, value.total]));
+      const complete = isDayComplete(dayRecords, items, dateKey);
+      const estimated = items.some(item => isEstimatedFoodEntry(item, recipesById));
+      const targets = profileForDate(currentProfile, dayRecords, dateKey, today);
+      const trackedComplete = normalizeNutrientPreferences(targets).trackedNutrients.every(key => coverage[key].complete);
+      return [dateKey, {
+        items,
+        totals,
+        coverage,
+        status: complete && !estimated && trackedComplete ? historyDayStatus(totals, items.length, targets) : "review",
+      }];
+    }));
+  }, [calendarDates, outsideMonth, entriesByDate, currentProfile, recipesById, dayRecords, today]);
+
   const selectedReport = dayReports[selectedDate] || {
     items: [],
     totals: mealTotals([], recipesById),
@@ -254,7 +264,13 @@ export default function HistoryView({ entries, recipesById, profile: currentProf
           })}
         </div>
 
-        <FluidTracker key={selectedDate} date={selectedDate} records={dayRecords[selectedDate]?.fluids || []} entries={selectedReport.items} targetMl={profile.fluidTargetMl} onSave={onSaveFluids} />
+        {selectedDate <= today && selectedReport.items.length > 0 && onToggleComplete && (
+          <button type="button" className="secondary-button" onClick={() => onToggleComplete(selectedDate)}>
+            {selectedComplete ? 'Reopen this day' : 'Confirm food and drinks for this day'}
+          </button>
+        )}
+        {selectedDate > today && <p className="field-note">Food and drinks can be recorded through today.</p>}
+        <FluidTracker key={selectedDate} date={selectedDate} records={dayRecords[selectedDate]?.fluids || []} entries={selectedReport.items} targetMl={profile.fluidTargetMl} onSave={selectedDate <= today ? onSaveFluids : undefined} />
 
         <section className="history-meals-report" aria-labelledby="history-meals-title">
           <header>

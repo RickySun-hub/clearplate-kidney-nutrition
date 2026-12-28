@@ -29,7 +29,7 @@ export default function AuthLanding({ page, onNavigate, googleAvailable }) {
         <section className="public-hero">
           <div className="hero-intro">
             <h1>Recipes for you.<br />A food log for your dietitian.</h1>
-            <p className="public-hero-copy">Get recipe recommendations that fit your saved preferences. Log what you eat and share it with your registered dietitian, who can review your meals in their dashboard.</p>
+            <p className="public-hero-copy">Get recipe recommendations that fit your saved preferences. Record your portions and bring your food log to your next dietitian visit.</p>
             <div className="public-hero-actions">
               {link('signup', 'Create an account', 'public-primary')}
               {googleAvailable && <button className="public-secondary google-signin" onClick={() => onNavigate('google')}><GoogleMark />Sign up with Google</button>}
@@ -43,12 +43,12 @@ export default function AuthLanding({ page, onNavigate, googleAvailable }) {
           <ol className="care-flow-steps">
             <li><Mic aria-hidden="true" /><h3>You</h3><p>Tell Nepholio what you ate, or type it in. Check the portion before you save.</p><ArrowRight className="flow-arrow" aria-hidden="true" /></li>
             <li className="flow-platform"><BookOpen aria-hidden="true" /><h3>Nepholio</h3><p>Keep your meal record and find recipes that match your saved preferences and nutrient limits.</p><ArrowRight className="flow-arrow" aria-hidden="true" /></li>
-            <li><Users aria-hidden="true" /><h3>Your dietitian</h3><p>When you share your log, your dietitian can review your meals and portions in their dashboard.</p></li>
+            <li><Users aria-hidden="true" /><h3>Your dietitian</h3><p>Review your meals together and see which foods contributed the most sodium.</p></li>
           </ol>
           <div className="flow-return"><p><strong>Back to you</strong> Discuss your dietitian’s suggestions and use them to plan your next meal.</p></div>
         </section>
       </main>
-    ) : <div className="public-auth-heading"><h1>{page === 'care-invite' ? 'Review your care invitation' : page === 'rd-signin' ? 'Dietitian sign in' : page === 'signup' ? 'Create your account' : 'Sign in to Nepholio'}</h1><p>{page === 'care-invite' ? 'Sign in with the exact email that received the invitation. Nothing is shared until you accept.' : page === 'rd-signin' ? 'Review the food records your patients share with you.' : 'Keep your food log, recipes, and nutrition history together.'}</p></div>}
+    ) : <div className="public-auth-heading"><h1>{page === 'care-invite' ? 'Review your care invitation' : page === 'rd-signin' ? 'Dietitian sign in' : page === 'signup' ? 'Create your account' : 'Sign in to Nepholio'}</h1><p>{page === 'care-invite' ? 'Sign in with the exact email that received the invitation. Nothing is shared until you accept.' : page === 'rd-signin' ? 'Apply for access or review records shared by your patients after approval.' : 'Keep your food log, recipes, and nutrition history together.'}</p></div>}
     {publicPage && <footer className="public-footer"><span>Nepholio</span>{link('rd-signin', 'For dietitians →')}</footer>}
   </>;
 }

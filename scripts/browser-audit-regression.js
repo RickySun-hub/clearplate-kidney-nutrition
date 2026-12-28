@@ -1,3 +1,5 @@
+// Historical CLI fixture for the former UI. Use scripts/browser-journal.mjs,
+// scripts/browser-food-log.mjs and scripts/browser-reviewed-care.mjs for the current app.
 // Run via Playwright CLI in a disposable browser session opened on the local app:
 // playwright-cli -s=clearplate-fixes run-code --filename scripts/browser-audit-regression.js
 // This clears this session's ClearPlate local storage. Never run in a personal-data session.

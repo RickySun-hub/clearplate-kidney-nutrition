@@ -49,10 +49,9 @@ test('explicit upload uses authenticated owner and strips unrelated top-level da
 test('sharing uses exact IDs and list avoids bulk private snapshot download', async () => {
   const { client, calls } = fakeCloud();
   await client.signIn('person@example.test', 'example-password');
-  await assert.rejects(() => client.grant(owner), /RD/);
-  await assert.rejects(() => client.grant('invalid'), /RD/);
-  await client.grant(reader);
-  assert.deepEqual(JSON.parse(calls.at(-1).body), { owner_id: owner, reader_id: reader });
+  assert.equal(client.grant, undefined);
+  await client.invitations('accept', { id: reader, consent: true });
+  assert.deepEqual(JSON.parse(calls.at(-1).body), { action: 'accept', payload: { id: reader, consent: true } });
   await client.revoke(reader);
   assert.equal(calls.at(-1).method, 'DELETE');
   await client.shared();
@@ -159,9 +158,9 @@ test('patient directory returns profile summaries without loading food records',
   });
   await client.signIn('rd@example.test','test-password');
   const rows=await client.shared();
-  assert.match(directoryUrl,/profile:record->profile/);
+  assert.match(directoryUrl,/name:record->profile->>name/);
   assert.equal(rows[0].profile.name,'Jane');
-  assert.deepEqual(Object.keys(rows[0].profile),['name','condition','stage','treatment']);
+  assert.deepEqual(Object.keys(rows[0].profile),['name']);
   assert.equal(rows[0].record,undefined);
 });
 
@@ -227,4 +226,126 @@ test('unconfirmed accounts, throttling, outages and failed user verification nev
  const client=createCareCloud(config,async url=>{calls.push(url);return Response.json(url.includes('/token?')?{access_token:'synthetic'}:{id:'invalid'});});
  await assert.rejects(()=>client.signInOrSignUp('person@example.test','example-password'),/verified/);
  assert.equal(calls.length,2);assert.equal(client.account(),null);
+});
+
+test('simultaneous provider checks share a single settings request', async () => {
+  let count = 0;
+  const client = createCareCloud(config, async url => {
+    assert.ok(url.endsWith('/settings')); count++;
+    return Response.json({ external: { google: true, phone: false } });
+  });
+  assert.deepEqual(await Promise.all([client.googleAvailable(), client.phoneAvailable()]), [true, false]);
+  assert.equal(count, 1);
+});
+test('email signup uses the configured application origin for confirmation', async () => {
+  let redirect;
+  const client = createCareCloud({ ...config, appOrigin: 'https://preview.example.test' }, async url => {
+    redirect = new URL(url).searchParams.get('redirect_to');
+    return Response.json({});
+  });
+  await client.signUp('sample@example.invalid', 'sample-only');
+  assert.equal(redirect, 'https://preview.example.test/#signin');
+});
+test('the legacy byte limit includes SQL serialization overhead before a write', () => {
+  const entries = Array.from({ length: 200 }, (_, i) => ({ id: String(i), source: 'custom', date: '2026-10-01',
+    servings: 1, customFood: { name: 'Demo', text: 'x'.repeat(9850), sodium: 100, protein: 10 } }));
+  const value = { ...record, entries };
+  entries[0].customFood.text += 'x'.repeat(1999999 - Buffer.byteLength(JSON.stringify(value)));
+  assert.equal(Buffer.byteLength(JSON.stringify(value)), 1999999);
+  assert.throws(() => validateCareRecord(value), /too large/);
+});
+
+test('a full-size pre-fingerprint confirmation stays readable within the document limit', async () => {
+  const { isDayComplete } = await import('./recording.js');
+  const date = '2026-10-01';
+  const entries = [{ id:'a', date, source:'custom', servings:1, customFood:{name:'Soup', notes:'x'.repeat(12000)} }];
+  const dayRecords = { [date]: { completedAt:'2026-10-02T00:00:00Z', signature:JSON.stringify(entries) } };
+  const restored = validateCareRecord({ ...record, entries, dayRecords });
+  assert.equal(isDayComplete(restored.dayRecords, restored.entries, date), true);
+  assert.equal(isDayComplete(restored.dayRecords, [{...entries[0],servings:2}], date), false);
+});
+
+test('reads during a staged migration use the protected projection and keep the current storage format', async () => {
+  for (const migrated of [false, true]) {
+    const writes = [], version = '2026-10-12T20:20:00.000Z';
+    const client = createCareCloud({ ...config, journalRead: true }, async (url, options) => {
+      if (url.endsWith('/user')) return Response.json({id:owner});
+      if (url.includes('/token?')) return Response.json({access_token:'fixture', expires_in:3600});
+      if (url.includes('/care_records?')) {
+        if (options.method === 'PATCH') writes.push('legacy');
+        return Response.json([{owner_id:owner, record, updated_at:version}]);
+      }
+      const { action, payload } = JSON.parse(options.body);
+      assert.ok(url.endsWith('/journal_action'));
+      if (action === 'list') return Response.json([{owner_id:reader,profile:{name:'Permitted'},updated_at:version}]);
+      if (action === 'save') {
+        writes.push('daily');
+        assert.ok(!Object.hasOwn(payload.patch,'library'));
+        return Response.json({owner_id:owner,storageVersion:2,updated_at:version});
+      }
+      const header = {owner_id:payload.owner, updated_at:version};
+      return Response.json(migrated
+        ? {...header,storageVersion:2,profile:record.profile,order:[],sizes:{},library:{customRecipes:[],customRecipeDetails:{}}}
+        : {...header,record});
+    });
+    await client.signIn('sample@example.invalid','fixture');
+    const row = await client.own();
+    assert.equal((await client.shared())[0].profile.name,'Permitted');
+    assert.deepEqual((await client.read(reader)).record,record);
+    await client.save({ ...row.record, profile: {name:'Updated'} },version);
+    assert.deepEqual(writes, [migrated ? 'daily' : 'legacy']);
+  }
+});
+
+test('an expired session cannot dispatch a pending operation for a different account on renewal', async t => {
+  const now = Date.now();
+  let time = now, sent = false;
+  t.mock.method(Date,'now',() => time);
+  const client = createCareCloud(config, async (url, options) => {
+    if (url.includes('/token?')) return Response.json({access_token: time === now ? 'a' : 'b', refresh_token:'renew', expires_in:30});
+    if (url.endsWith('/user')) return Response.json({id: options.headers.Authorization === 'Bearer a' ? owner : reader});
+    sent = true; return Response.json([]);
+  });
+  await client.signIn('fixture@example.invalid','fixture');
+  time += 32000;
+  await assert.rejects(() => client.foodReview('submit',{name:'Only for previous account'}),/changed|sign in/);
+  assert.equal(sent,false);
+});
+
+test('a legacy dietitian read asks for shared fields only and never fetches the unused recipe library', async () => {
+  let projection;
+  const client = createCareCloud(config,async url => {
+    if (url.endsWith('/user')) return Response.json({id:reader});
+    if (url.includes('/token?')) return Response.json({access_token:'fixture',expires_in:3600});
+    projection = new URL(url).searchParams.get('select').split(',');
+    return Response.json([{owner_id:owner,updated_at:'2026-10-12T20:20:00Z',
+      profile:record.profile,entries:[],days:{},format:null}]);
+  });
+  await client.signIn('sample@example.invalid','test');
+  const shared = await client.read(owner);
+  assert.deepEqual(shared.record,record);
+  assert.deepEqual(projection, ['owner_id','updated_at','profile:record->profile','entries:record->entries',
+    'days:record->dayRecords','format:record->storageVersion']);
+});
+
+test('a converted marker cannot be mistaken for an empty legacy journal if the flag is reset', async () => {
+  const writes=[];
+  const client = createCareCloud(config,async (url,options) => {
+    if (url.endsWith('/user')) return Response.json({id:owner});
+    if (url.includes('/token?')) return Response.json({access_token:'fixture',expires_in:3600});
+    const header={owner_id:owner,updated_at:'2026-10-12T20:20:00Z'};
+    if (url.includes('/care_records?')) {
+      assert.equal(options.method,'GET');
+      return Response.json([{...header,record:{...record,storageVersion:2}}]);
+    }
+    const {action,payload}=JSON.parse(options.body);
+    if (action==='save') { writes.push(payload); return Response.json({...header,storageVersion:2}); }
+    return Response.json({...header,profile:{name:'Converted'},storageVersion:2,order:[],sizes:{},library:{customRecipes:[],customRecipeDetails:{}}});
+  });
+  await client.signIn('sample@example.invalid','fixture');
+  const current=await client.own();
+  assert.equal(current.record.profile.name,'Converted');
+  await client.save(current.record,current.updated_at);
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0].patch,{days:{}});
 });

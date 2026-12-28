@@ -1,3 +1,5 @@
+import { applyCookingSalt } from './cookingSalt.js';
+export { applyCookingSalt } from './cookingSalt.js';
 import { NUTRIENT_KEYS } from './nutrientCatalog.js';
 import { recipeSnapshot } from './entryEditing.js';
 import { parseIngredient } from './ingredients.js';
@@ -27,6 +29,13 @@ export function recipeRecordingBase(recipe, details, audit, foods = {}) {
   } };
 }
 
+export const MAX_INGREDIENT_AMOUNT = 100000;
+export function scaledIngredientEdit(raw, servings) {
+  if (raw == null || !String(raw).trim() || !Number.isFinite(servings) || servings <= 0) return null;
+  const amount = Number(raw) / servings;
+  return known(amount) && amount <= MAX_INGREDIENT_AMOUNT ? amount : null;
+}
+
 export function ingredientAmount(row, override, servings = 1) {
   const unit = override?.unit || (known(row.quantity) ? row.unit : 'g');
   const amount = override ? override.amount : unit === 'g' ? row.grams : row.quantity;
@@ -43,11 +52,19 @@ function ingredientGrams(row, override) {
 }
 
 export function customizeRecipe(base, overrides = {}) {
+  const adjusted = recipeWithIngredients(base, overrides);
+  const salt = base.recipeCustomization?.cookingSalt;
+  if (!salt) return adjusted;
+  delete adjusted.recipeCustomization.cookingSalt;
+  return applyCookingSalt(adjusted, salt);
+}
+
+function recipeWithIngredients(base, overrides) {
   const model = base.recipeCustomization;
   if (!model) throw Error('This recipe has no saved ingredient information.');
   for (const [index, edit] of Object.entries(overrides)) {
     const row = model.ingredients[index];
-    if (!row || !known(edit.amount) || edit.amount > 100000 || !['g', row.unit].includes(edit.unit)) throw Error('Enter a valid ingredient amount.');
+    if (!row || !known(edit.amount) || edit.amount > MAX_INGREDIENT_AMOUNT || !['g', row.unit].includes(edit.unit)) throw Error('Enter a valid ingredient amount.');
   }
   const snapshot = clone(base);
   snapshot.recipeCustomization.overrides = clone(overrides);

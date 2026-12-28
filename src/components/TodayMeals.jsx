@@ -1,3 +1,4 @@
+import { foldedVoiceRecipe } from '../utils/cookingSalt.js';
 import { Apple, Check, Coffee, MoonStar, Pencil, Plus, Sun } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { mealSections, sortMealEntries, mealLabel } from "../utils/meals";
@@ -130,7 +131,7 @@ export default function TodayMeals({ entries, recipesById, onAddMeal, onOpenReci
                     editMode={editMode}
                     isDragging={draggedId === entry.id}
                     isDropTarget={dragState?.targetEntryId === entry.id}
-                    onOpenDetails={entry.recipeId && recipesById[entry.recipeId] ? () => onOpenRecipe(entry) : null}
+                    onOpenDetails={!foldedVoiceRecipe(entry) && entry.recipeId && recipesById[entry.recipeId] ? () => onOpenRecipe(entry) : null}
                     onRemove={onRemove}
                     onEdit={onEdit}
                     onDragPointerDown={(event) => startDrag(event, entry.id)}

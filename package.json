@@ -7,6 +7,11 @@
     "dev": "vite --host 127.0.0.1",
     "dev:api": "node scripts/dev-api.mjs",
     "test": "node --test src/**/*.test.js server/*.test.js",
+    "test:sql": "node scripts/test-journal-sql.mjs",
+    "test:journal": "node scripts/browser-journal.mjs && node scripts/browser-food-log.mjs",
+    "test:layout": "node scripts/browser-layout.mjs",
+    "test:care": "node scripts/browser-reviewed-care.mjs",
+    "check:usda": "node scripts/build-recipe-audit.mjs --check",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1"
   },

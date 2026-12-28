@@ -11,12 +11,13 @@ const isUnknown = (value) => value === null
   || (typeof value === "string" && value.trim() === "")
   || !Number.isFinite(Number(value));
 
+const amountFormats = new Map();
 export const formatAmount = (value, digits = 0) => {
   if (isUnknown(value)) return 'Unknown';
-  const formatter = new Intl.NumberFormat("en-US", {
-    maximumFractionDigits: digits,
-    minimumFractionDigits: 0,
-  });
+  if (!amountFormats.has(digits)) {
+    amountFormats.set(digits, new Intl.NumberFormat('en-US', { maximumFractionDigits: digits, minimumFractionDigits: 0 }));
+  }
+  const formatter = amountFormats.get(digits);
   const number = Number(value);
   // A positive amount below display precision must not look like an explicit zero.
   if (number > 0 && number < 10 ** -digits) return `<${formatter.format(10 ** -digits)}`;

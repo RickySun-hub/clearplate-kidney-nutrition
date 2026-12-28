@@ -24,3 +24,26 @@ test('Nepholio imports new and legacy reports after rebranding', () => {
     assert.equal(validateDeviceReport({ schema, version: 1, rows: [row] }).rows[0].nutrients.protein, 12);
   }
 });
+
+test('both export formats honor the selected nutrients and omit conversations by default', async () => {
+  const { createDeviceReport, reportCsv } = await import('./rdReport.js');
+  const conversation = [{ role: 'user', content: 'Personal message' }];
+  const options = { start: '2026-10-04', end: '2026-10-04', selected: ['calories'],
+    rows: [{ date: '2026-10-04', name: 'Food', servings: 1, conversation, sodiumFromAddedSalt: 102,
+      nutrients: { calories: 210, sodium: 401, iron: 9 } }],
+    coverage: { calories: { total: 210 }, sodium: { total: 401 } },
+    daily: [{ date: '2026-10-04', confirmedComplete: true, reviews: { Lunch: { status: 'reviewed', conversation } } }],
+  };
+  const report = createDeviceReport(options);
+  assert.deepEqual(report.rows[0].nutrients, { calories: 210 });
+  assert.deepEqual(Object.keys(report.nutrientUnits), ['calories']);
+  assert.deepEqual(Object.keys(report.totals), ['calories']);
+  assert.equal(validateDeviceReport(report).rows[0].nutrients.sodium, null);
+  assert.doesNotMatch(JSON.stringify(report) + reportCsv(report), /sodium|iron|Personal message|Patient original words/i);
+  assert.throws(() => validateDeviceReport({ ...report, nutrientUnits: { calories: 'g' } }));
+  assert.throws(() => validateDeviceReport({ ...report, selectedNutrients: ['sodium'] }));
+  const words = createDeviceReport({ ...options, includeWords: true });
+  assert.match(reportCsv(words), /Personal message/);
+  assert.equal(words.mealReviews['2026-10-04'].Lunch.conversation[0].content, 'Personal message');
+  assert.deepEqual(createDeviceReport({ ...options, selected: [] }).rows[0].nutrients, {});
+});

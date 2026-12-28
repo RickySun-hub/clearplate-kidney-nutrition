@@ -18,6 +18,7 @@ export default function LiveVoice({accessToken,meal,mode='log',recipes=[],recipe
   const [manualSaving,setManualSaving]=useState(false);
   const manualLock=useRef(false);
   async function savePending(){if(!pending||manualLock.current)return;manualLock.current=true;setManualSaving(true);try{const ok=await callbacks.current.onSaveMeal?.({...pending,conversation:turnRef.current});if(ok===false||ok===undefined){setStatus('Meal was not saved. Check the cloud message above and retry.');return;}setSaved(old=>[...old,{...pending,draft_id:pending.id}]);setPending(null);setStatus('Meal saved to your record and today’s meals.');}catch{setStatus('Meal was not saved. Your draft is still here. Please retry.');}finally{manualLock.current=false;setManualSaving(false);}}
+  const [maxSeconds, setMaxSeconds] = useState(null);
   const [status,setStatus]=useState('Start a natural voice conversation.');
   const [greetingBlocked,setGreetingBlocked]=useState(false);
   const [phase,setPhase]=useState('idle'), [pending,setPending]=useState(null), [saved,setSaved]=useState([]),[turns,setTurns]=useState([]),[levels,setLevels]=useState(Array(36).fill(4));
@@ -69,13 +70,14 @@ export default function LiveVoice({accessToken,meal,mode='log',recipes=[],recipe
           clearTimeout(r.timeout);r.ready=true;r.startedAt=Date.now();setPhase('live');setStatus('Listening. You can speak naturally and interrupt me.');
           const greeting=discovery ? (mode==='recipes' ? 'What would you like to eat?' : 'Which meals would you like to plan?') : liveGreeting(meal,r.prior.length>0,mode);
           const greetingFile=r.prior.length?'resume':mode==='choose'?'choose':mode==='cook'?'cook':meal.toLowerCase();
-          if (discovery) send({type:'session.commentary.append',delegation_id:null,content:greeting});
+          const spokenGreeting = discovery || greetingFile === 'brunch';
+          if (spokenGreeting) send({type:'session.commentary.append',delegation_id:null,content:greeting});
           r.prior=[...r.prior,{role:'assistant',content:greeting,source:'assistant',at:new Date().toISOString()}];
           turnRef.current=r.prior;setTurns(r.prior);
-          if (!discovery) { r.greeting=new Audio(`/audio/hello-${greetingFile}.mp3`);
+          if (!spokenGreeting) { r.greeting=new Audio(`/audio/hello-${greetingFile}.mp3`);
           r.greeting.play().catch(()=>{if(!r.released){setGreetingBlocked(true);setStatus('Tap Enable audio below to hear the opening question.');}});
           }
-          r.limit=setTimeout(()=>{void close();},300000);
+          r.limit=setTimeout(()=>{void close();},r.maxSeconds * 1000);
           r.followup=setInterval(()=>{
             const last=turnRef.current.at(-1);
             if(!r.closing && last?.role==='user' && r.lastUserAt && Date.now()-r.lastUserAt>7000 && Date.now()-(r.lastSoundAt||0)>2000 && r.prompted!==r.lastUserAt){
@@ -100,7 +102,11 @@ export default function LiveVoice({accessToken,meal,mode='log',recipes=[],recipe
       if(r.released)return;
       const response=await fetch('/api/voice-live',{method:'POST',headers:{'Content-Type':'application/json',...(accessToken?{Authorization:`Bearer ${accessToken}`}:{})},body:JSON.stringify({sdp:r.pc.localDescription.sdp,meal,mode,conversation:prior,localHour:new Date().getHours()}),signal:r.abort.signal});
       const result=await response.json();if(!response.ok)throw new Error(result.error?.message||'Could not connect to live voice.');
-      if(r.released)return;await r.pc.setRemoteDescription({type:'answer',sdp:result.sdp});
+      if (r.released) return;
+      if (!Number.isInteger(result.maxSeconds) || result.maxSeconds < 1 || result.maxSeconds > 300) throw Error('Voice time limit unavailable. Please retry.');
+      r.maxSeconds = result.maxSeconds;
+      setMaxSeconds(r.maxSeconds);
+      await r.pc.setRemoteDescription({type:'answer',sdp:result.sdp});
       try {r.context=new AudioContext();const analyser=r.context.createAnalyser();analyser.fftSize=128;r.context.createMediaStreamSource(r.stream).connect(analyser);const data=new Uint8Array(64);const draw=()=>{if(r.released)return;analyser.getByteFrequencyData(data);if(data.some(v=>v>40))r.lastSoundAt=Date.now();setLevels(Array.from({length:36},(_,i)=>Math.max(4,data[i+2]/255*50)));r.frame=requestAnimationFrame(draw);};draw();}catch{/* Audio is usable without a meter. */}
     }catch(error){if(!r.released){setStatus(error.name==='NotAllowedError'?'Allow microphone access to start, or use text below.':error.message||'Voice connection failed.');release(r);}}
   }
@@ -121,7 +127,7 @@ export default function LiveVoice({accessToken,meal,mode='log',recipes=[],recipe
     {immersive && phase==='idle' && <button type="button" className="voice-retry" disabled={disabled} onClick={start}>Try again</button>}
     {greetingBlocked&&<button type="button" onClick={async()=>{try{await audio.current?.play();await resource.current?.greeting?.play();setGreetingBlocked(false);}catch{setStatus('Audio playback is blocked. Check your browser sound settings.');}}}>Enable audio</button>}
     <audio ref={audio} autoPlay aria-label="Assistant audio" hidden/>
-    <p className="voice-underbar">{discovery ? 'Review the conditions below, then apply. Nothing is logged. End stops the microphone.' : 'Confirm by voice to save. End stops the microphone.'} Up to five minutes per call.</p>
+    <p className="voice-underbar">{discovery ? 'Review the conditions below, then apply. Nothing is logged. End stops the microphone.' : 'Confirm by voice to save. End stops the microphone.'} {maxSeconds && `Up to ${maxSeconds} seconds per call.`}</p>
     {!!saved.length&&<div role="status">{saved.map(s=><p key={s.draft_id}><Check size={18} aria-hidden="true"/> {s.meal} saved: {s.foods.map(foodReadback).join('; ')}</p>)}</div>}
     {pending&&<div><p>Ready to confirm: {pending.foods.map(foodReadback).join('; ')}. Tell me if this is right.</p>{pending.foods.filter(f=>f.matchedFood?.fdcId).map((f,i)=><p key={i}>USDA FDC {f.matchedFood.fdcId}{f.matchedFood.dataType ? ` · ${f.matchedFood.dataType}` : ''}{f.matchedFood.sourceUrl && <> · <a href={f.matchedFood.sourceUrl} target="_blank" rel="noreferrer">Food source</a></>}</p>)}</div>}
     {pending&&!busy&&<button type="button" className="voice-send" disabled={manualSaving} onClick={savePending}>{manualSaving?'Saving…':'Confirm & save meal'}</button>}

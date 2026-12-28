@@ -1,3 +1,4 @@
+import { applyCookingSalt, foldedVoiceRecipe } from './cookingSalt.js';
 import { localDateKey } from './nutrition.js';
 import { isMeal } from './meals.js';
 
@@ -26,7 +27,15 @@ export function editFoodEntry(entry, draft, recipes, today = localDateKey()) {
   if (!['servings', 'g'].includes(draft.unit) || draft.unit === 'g' && (!Number.isFinite(grams) || grams <= 0)) throw Error('Gram conversion is unavailable for this food. Use source servings.');
   const servings = draft.unit === 'g' ? amount / grams : amount;
   if (!Number.isFinite(servings) || servings <= 0 || servings > 1000) throw Error('Enter a positive amount of up to 1,000 source servings.');
+  let customFood = draft.customFood;
+  const salt = food.recipeCustomization?.cookingSalt;
+  if (!replacing && foldedVoiceRecipe(entry)) {
+    // Never reinterpret folded per-portion values as source servings.
+    customFood = entry.customFood;
+  } else if (salt && salt.eatenServings !== servings) {
+    customFood = applyCookingSalt(food, { ...salt, eatenServings: servings });
+  }
   return { ...entry, date: draft.date, meal: draft.meal, time: draft.time, timeSource: draft.time ? (draft.timeConfirmed || draft.time !== entry.time ? 'user-recorded' : entry.timeSource) : undefined, servings,
-    ...(draft.customFood ? { source: 'custom', recipeId: draft.recipeId || entry.recipeId, customFood: JSON.parse(JSON.stringify(draft.customFood)) } : replacing ? { source: 'custom', recipeId: draft.recipeId, customFood: recipeSnapshot(food) } : {}),
+    ...(customFood ? { source: 'custom', recipeId: draft.recipeId || entry.recipeId, customFood: JSON.parse(JSON.stringify(customFood)) } : replacing ? { source: 'custom', recipeId: draft.recipeId, customFood: recipeSnapshot(food) } : {}),
     editedAt: new Date().toISOString() };
 }

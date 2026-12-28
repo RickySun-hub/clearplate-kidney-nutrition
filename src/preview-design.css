@@ -147,7 +147,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .recipe-source-disclosure { background: #f7f7f8; color: #686b75; }
 .medical-footer { margin-top: auto; background: transparent; border-top: 1px solid var(--border); color: #686b75; padding: 20px 40px; font-size: 10px; line-height: 1.6; }
 @media (min-width: 1600px) { .dashboard-main { padding: 55px 48px; } .recipe-card-image { height: 210px; } }
-@media (max-width: 1250px) { .dashboard-layout { grid-template-columns: minmax(0, 1fr); } .dashboard-rail { margin: 0 36px 30px; padding: 24px 0 0; border-left: 0; border-top: 1px solid var(--border); display: grid; grid-template-columns: 1fr 1fr; gap: 30px; } .plan-summary { margin-top: 0; } .recipe-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .recipe-detail-body { grid-template-columns: 1fr; } }
+@media (max-width: 1250px) { .dashboard-layout { grid-template-columns: minmax(0, 1fr); } .dashboard-rail { margin: 0 36px 30px; padding: 24px 0 0; border-left: 0; border-top: 1px solid var(--border); display: grid; grid-template-columns: 1fr 1fr; gap: 30px; } .plan-summary { margin-top: 0; } .recipe-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .recipe-detail-body { grid-template-columns: minmax(0, 1fr); } .recipe-detail-body .ingredient-panel { position: static; } }
 @media (max-width: 900px) {
   .app-shell { padding-left: 0; }
   .topbar { position: sticky; inset: auto; top: 0; height: auto; width: 100%; padding: 18px 24px 0; display: grid; grid-template-columns: 1fr auto; gap: 18px; border-right: 0; border-bottom: 1px solid var(--border); }

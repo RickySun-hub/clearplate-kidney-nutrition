@@ -12,8 +12,13 @@ test('reader requests retain server-authorized patient scope; denied and pending
       assert.equal(options.method,'GET');assert.equal(options.headers.Authorization,'Bearer synthetic-'+current);
       const filter=u.searchParams.get('owner_id');
       const visible=current===rd&&granted;
-      if(filter.startsWith('neq.'))return Response.json(visible?[{owner_id:a,updated_at:'2026-10-10',profile:{name:'Synthetic'}}]:[]);
-      return Response.json(visible&&filter==='eq.'+a?[{owner_id:a,updated_at:'2026-10-10',record:{profile:{name:'Synthetic'},entries:[],dayRecords:{}}}]:[]);
+      if (filter.startsWith('neq.')) {
+        assert.equal(u.searchParams.get('select'), 'owner_id,updated_at,name:record->profile->>name');
+        return Response.json(visible ? [{owner_id:a,updated_at:'2026-10-10',name:'Synthetic'}] : []);
+      }
+      assert.equal(u.searchParams.get('select'), 'owner_id,updated_at,profile:record->profile,entries:record->entries,days:record->dayRecords,format:record->storageVersion');
+      return Response.json(visible && filter==='eq.'+a
+        ? [{owner_id:a, updated_at:'2026-10-10',profile:{name:'Synthetic'}, entries:[], days:{}, format:null}] : []);
     }
     return Response.json([]);
   });

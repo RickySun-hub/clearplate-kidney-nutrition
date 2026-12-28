@@ -1,3 +1,5 @@
+// Historical CLI fixture for the former UI. Use scripts/browser-journal.mjs,
+// scripts/browser-food-log.mjs and scripts/browser-reviewed-care.mjs for the current app.
 // Run with Playwright CLI in a disposable local-app browser session.
 async(page) => {
  const checks=[];

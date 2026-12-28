@@ -1,8 +1,7 @@
+import { activeFluids } from './fluids.js';
 import { profileForDate } from './historicalProfile.js';
-import { localDateKey } from './nutrition.js';
-import { nutrientCoverage } from './nutrition.js';
-import { normalizeNutrientPreferences, validNutrientValue } from './nutrientCatalog.js';
-import { hasValidProteinTargets } from './profile.js';
+import { localDateKey, nutrientCoverage } from './nutrition.js';
+import { compareSavedTarget, savedTargets } from './savedTargets.js';
 import { isDayComplete } from './recording.js';
 
 export function reviewDateRange(start, end) {
@@ -15,34 +14,32 @@ export function reviewDateRange(start, end) {
 }
 
 export function reviewDays(entries, recipes, profile, records, start, end) {
+  const byDate = new Map();
+  for (const entry of entries) {
+    if (entry.date < start || entry.date > end) continue;
+    if (!byDate.has(entry.date)) byDate.set(entry.date, []);
+    byDate.get(entry.date).push(entry);
+  }
   return reviewDateRange(start, end).dates.map(date => {
-    const items = entries.filter(e => e.date === date);
-    const confirmedComplete = isDayComplete(records, entries, date);
+    const items = byDate.get(date) || [];
+    const confirmedComplete = isDayComplete(records, items, date);
     const snapshot = records[date]?.profile;
     const saved = profileForDate(profile, records, date);
-    const targets = { ...normalizeNutrientPreferences(saved).nutrientTargets };
-    if (!targets.sodium && validNutrientValue(saved.sodiumTargetMg)) targets.sodium = { max: Number(saved.sodiumTargetMg) };
-    const invalidTargets = new Set();
-    for (const [key, raw] of Object.entries(saved.nutrientTargets || {})) {
-      if (raw && validNutrientValue(raw.min) && validNutrientValue(raw.max) && Number(raw.min) > Number(raw.max)) {
-        invalidTargets.add(key); delete targets[key];
-      }
-    }
-    if (!targets.protein && !invalidTargets.has('protein')) {
-      if (hasValidProteinTargets(saved)) targets.protein = { min: Number(saved.proteinMinG), max: Number(saved.proteinMaxG) };
-      else if ([saved.proteinMinG, saved.proteinMaxG].some(v => v != null && String(v).trim() !== '')) invalidTargets.add('protein');
-    }
+    const { targets, invalidTargets } = savedTargets(saved);
     const nutrients = Object.fromEntries(Object.entries(nutrientCoverage(items, recipes)).map(([key, c]) => {
       const target = targets[key] || {};
+      const comparison = compareSavedTarget(c.total, target);
       const status = !items.length ? 'No food records' : !c.knownCount ? 'Unknown'
         : !confirmedComplete || !c.complete ? 'Known subtotal only'
         : invalidTargets.has(key) ? 'Targets need review'
-        : target.max != null && c.knownSubtotal > target.max ? 'Above saved limit'
-        : target.min != null && c.knownSubtotal < target.min ? 'Below saved minimum (recorded foods)'
-        : target.min != null || target.max != null ? 'Within saved range (recorded foods)' : 'No saved target';
+        : comparison === 'above' ? 'Above saved limit'
+        : comparison === 'below' ? 'Below saved minimum (recorded foods)'
+        : comparison === 'within' ? 'Within saved range (recorded foods)' : 'No saved target';
       return [key, { ...c, target, targetNeedsReview: invalidTargets.has(key), status }];
     }));
-    return { date, items, nutrients, confirmedComplete, targetSource: snapshot ? (confirmedComplete ? 'Confirmed-day snapshot' : 'Saved day snapshot · log edited or reopened') : date === localDateKey() ? 'Current saved targets · today' : 'No historical target snapshot', reviews: records[date]?.mealReviews || {} };
+    const drinks = activeFluids(records[date]?.fluids, items);
+    const fluidMl = drinks.length ? drinks.reduce((total, drink) => total + drink.amountMl, 0) : null;
+    return { date, items, nutrients, drinks, fluidMl, confirmedComplete, targetSource: snapshot ? (confirmedComplete ? 'Confirmed-day snapshot' : 'Saved day snapshot · log edited or reopened') : date === localDateKey() ? 'Current saved targets · today' : 'No historical target snapshot', reviews: records[date]?.mealReviews || {} };
   });
 }
 
@@ -59,4 +56,24 @@ export function reviewQuality(days, recipes) {
 export function isEstimatedFoodEntry(entry, recipes = {}) {
   const food = entry.source === 'custom' ? entry.customFood : recipes[entry.recipeId];
   return Boolean(food?.fdcId || ['unpackaged', 'usda-estimate', 'recipe-estimate'].includes(food?.method));
+}
+
+export function rankNutrientSources(rows, metric) {
+  const meals = new Map();
+  for (const row of rows) {
+    const name = row.meal || 'Unspecified';
+    if (!meals.has(name)) meals.set(name, { name, foods: [], subtotal: null, knownCount: 0 });
+    const meal = meals.get(name);
+    const amount = row.nutrients[metric] ?? null;
+    meal.foods.push({ name: row.name, servings: row.servings, amount, sodiumFromAddedSalt: metric === 'sodium' ? row.sodiumFromAddedSalt : null });
+    if (amount != null) {
+      meal.subtotal = (meal.subtotal ?? 0) + amount;
+      meal.knownCount += 1;
+    }
+  }
+  // A measured zero ranks ahead of entries with no estimate.
+  for (const meal of meals.values()) {
+    meal.foods.sort((a, b) => (b.amount ?? -1) - (a.amount ?? -1));
+  }
+  return [...meals.values()].sort((a, b) => (b.subtotal ?? -1) - (a.subtotal ?? -1));
 }

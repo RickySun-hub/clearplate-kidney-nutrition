@@ -1,3 +1,4 @@
+import { compareSavedTarget, savedTargets } from './savedTargets.js';
 import { hasValidProteinTargets } from "./profile.js";
 import { validNutrientValue } from "./nutrientCatalog.js";
 import { formatAmount } from "./nutrition.js";
@@ -26,14 +27,11 @@ export function buildCalendarMonth(year, monthIndex) {
 
 export function historyDayStatus(totals, itemCount, profile) {
   if (!itemCount) return "empty";
-  if (!hasValidProteinTargets(profile) || !validNutrientValue(totals.sodium) || !validNutrientValue(totals.protein)
-    || !validNutrientValue(profile.sodiumTargetMg) || Number(profile.sodiumTargetMg) <= 0) return "review";
-
-  const sodiumWithin = totals.sodium <= profile.sodiumTargetMg;
-  const proteinWithin = totals.protein >= profile.proteinMinG
-    && totals.protein <= profile.proteinMaxG;
-
-  return sodiumWithin && proteinWithin ? "within" : "review";
+  const { targets, invalidTargets } = savedTargets(profile);
+  if (invalidTargets.size || !(targets.sodium?.max > 0)
+    || targets.protein?.min == null || targets.protein.max == null) return "review";
+  return Object.entries(targets).every(([key, target]) => compareSavedTarget(totals[key], target) === 'within')
+    ? "within" : "review";
 }
 
 export function historyNutritionState(totals, itemCount, profile) {
