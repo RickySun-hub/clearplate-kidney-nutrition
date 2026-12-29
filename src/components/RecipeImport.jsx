@@ -1,3 +1,4 @@
+import { useEditorGuard } from '../hooks/useEditorGuard';
 import { useRef, useState } from 'react';
 import { buildImportedRecipe, parseRecipeSource, validateRecipeDraft, validateSourceUrl } from '../utils/recipeImport.js';
 import './recipe-import.css';
@@ -12,6 +13,7 @@ export default function RecipeImport({ onImport, onClose, localPreview = false, 
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState('');
   const [confirmed,setConfirmed] = useState(false);
+  const guard = useEditorGuard({ busy, dirty: Boolean(url || name || ingredients || steps || json || servings), message: 'Discard this recipe draft?' });
   const pending = useRef(false);
   const sourceVersion = useRef(0);
   const loadDraft = (draft) => {
@@ -45,7 +47,7 @@ export default function RecipeImport({ onImport, onClose, localPreview = false, 
   }
   const edit = (setter) => (event) => { setter(event.target.value); setConfirmed(false); sourceVersion.current++; };
   return <section className="recipe-import" aria-labelledby="recipe-import-title">
-    <header><h2 id="recipe-import-title">Import a recipe</h2>{onClose && <button type="button" onClick={onClose} disabled={busy}>Close</button>}</header>
+    <header><h2 id="recipe-import-title">Import a recipe</h2>{onClose && <button type="button" onClick={() => { if (guard.canClose()) onClose(); }} disabled={busy}>Close</button>}</header>
     <p>Import a public source recipe into an editable draft. Nutrition stays unknown until separately calculated or entered.</p>
     <label>Recipe source URL<input type="url" placeholder="https://…" value={url} onChange={edit(setUrl)} /></label>
     <button disabled={busy || !url} type="button" onClick={fetchSource}>{busy ? 'Working…' : 'Load public recipe URL'}</button>

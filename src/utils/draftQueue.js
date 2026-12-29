@@ -55,6 +55,15 @@ export function createDraftQueue(owner, storage = deviceStorage()) {
   return { stage, list, clear, belongsToOwner, get warning() { return warning; } };
 }
 
+// A day-only update never reorders unseen entries. More complex receipts
+// still require the full ordered base before recovery.
+export function dayOnlyDraft(draft) {
+  const patch = draft?.patch;
+  return Boolean(!draft?.record && !draft?.intent && patch?.days &&
+    Object.keys(patch).every(key => key === 'days') &&
+    Object.keys(patch.days).length && Object.keys(patch.days).every(date => /^\d{4}-\d\d-\d\d$/.test(date)));
+}
+
 export function resolveDraft(draft, latest, version) {
   const unchanged = draft.version === version;
   const patch = draft.patch ? unpackJournalPatch(draft.patch) : undefined;

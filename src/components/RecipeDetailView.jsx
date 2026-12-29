@@ -1,6 +1,6 @@
 import { lazySection } from './LazySection';
 import { ArrowLeft, Check, FileQuestion, Info, Minus, Plus } from "lucide-react";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { recipeImages } from "../data/seed";
 import { formatAmount, nutritionFor } from "../utils/nutrition";
 import { formatHouseholdIngredient, parseIngredient } from "../utils/ingredients";
@@ -11,6 +11,7 @@ import RecipeNutritionAudit, { formatAuditGrams } from "./RecipeNutritionAudit";
 const CookedMealDialog = lazySection('the portion editor', () => import("./CookedMealDialog"));
 
 export default function RecipeDetailView({ recipe, details, servings = 1, entry, onRecord, saveError, backLabel = "today’s meals", onBack }) {
+  const heading = useRef(null);
   const initialBatch = entry?.customFood?.recipeCustomization?.cookingSalt?.batchServings || Math.max(servings, details?.servings || 1);
   const [cookServings, setCookServings] = useState(initialBatch);
   const [recording, setRecording] = useState(false);
@@ -23,7 +24,8 @@ export default function RecipeDetailView({ recipe, details, servings = 1, entry,
     setRecording(false);
     setCheckedIngredients([]);
     setReviewedIngredients(null);
-    window.scrollTo({ top: 0, behavior: "auto" });
+    window.scrollTo({ top: 0, behavior: "instant" });
+    heading.current?.focus({ preventScroll: true });
   }, [recipe, initialBatch]);
 
   const scaledIngredients = useMemo(() => {
@@ -36,7 +38,10 @@ export default function RecipeDetailView({ recipe, details, servings = 1, entry,
     });
   }, [cookServings, details, recipe?.id, reviewedIngredients]);
 
-  if (!recipe) return null;
+  if (!recipe) return <main className="recipe-detail-page">
+    <p role="status">This recipe is no longer available.</p>
+    <button className="secondary-button" type="button" onClick={onBack}>Back to {backLabel}</button>
+  </main>;
 
   const nutrients = nutritionFor(recipe, 1);
   const batchNutrients = nutritionFor(recipe, cookServings);
@@ -62,7 +67,7 @@ export default function RecipeDetailView({ recipe, details, servings = 1, entry,
             {image ? <img src={image} alt={`${recipe.name} prepared dish`} /> : <span className="recipe-placeholder">{recipe.name.slice(0, 1)}</span>}
             <div>
               <span>{recipeMetadata[recipe.id]?.category || recipe.category} · {details ? "Cooking instructions" : "Nutrition data only"}</span>
-              <h1 id="recipe-detail-title">{recipe.name}</h1>
+              <h1 ref={heading} tabIndex={-1} id="recipe-detail-title">{recipe.name}</h1>
               <p>{details ? `${details.servingSize} per serving · source recipe makes ${details.servings} servings` : `${formatAmount(servings, 1)} serving${servings === 1 ? "" : "s"} · no preparation source linked`}</p>
               {details?.source && !details.source.imported && <p>Source: {details.source.publisher}, <em>{details.source.title}</em>, p. {details.source.printedPage} (preparation details paraphrased).</p>}
             </div>

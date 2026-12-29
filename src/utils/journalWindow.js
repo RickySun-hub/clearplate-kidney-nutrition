@@ -43,6 +43,7 @@ export function planJournal(sizes, order, selection) {
   if (selection.recent) {
     const { start } = recentWeek(selection.recent);
     const months = new Set([selection.recent, lastDay, lastFood].map(key => key.slice(0, 7)));
+    for (const month of selection.months || []) months.add(month);
     include = date => months.has(date.slice(0, 7)) || (date >= start && date <= selection.recent);
   } else {
     const { start, end } = selection;

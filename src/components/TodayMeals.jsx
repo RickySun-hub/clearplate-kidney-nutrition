@@ -14,7 +14,7 @@ const mealIcons = {
   'Other meals': Apple,
 };
 
-export default function TodayMeals({ recipeDetails, recipeImages, entries, recipesById, onAddMeal, onOpenRecipe, onRemove, onReorder, onEdit }) {
+export default function TodayMeals({ returnEntry, trigger, recipeDetails, recipeImages, entries, recipesById, onAddMeal, onOpenRecipe, onRemove, onReorder, onEdit }) {
   const [editMode, setEditMode] = useState(false);
   const [dragState, setDragState] = useState(null);
   const dragStateRef = useRef(null);
@@ -127,6 +127,7 @@ export default function TodayMeals({ recipeDetails, recipeImages, entries, recip
                   <MealRow
                     key={entry.id}
                     meal={entry}
+                    recipeTrigger={entry.id === returnEntry ? trigger : null}
                     recipeDetails={recipeDetails} recipeImages={recipeImages}
                     recipe={recipesById[entry.recipeId]}
                     editMode={editMode}

@@ -1,0 +1,54 @@
+.library-page > .search-field {
+  width: 100%;
+  min-height: 48px;
+  background: white;
+  border: 1px solid #c2d2c9;
+  border-radius: 9px;
+}
+.library-page > .search-field input { min-width: 0; font-size: 16px; }
+.library-options {
+  margin: 8px 0 0;
+  border-bottom: 1px solid #d8e4de;
+  color: #355f53;
+  font-size: 14px;
+}
+.library-options > summary { min-height: 44px; padding: 12px 0; cursor: pointer; font-weight: 600; }
+.library-options > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.library-options .library-filter-panel .library-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.library-page .library-clear-filters { min-height: 44px; }
+.library-page .library-display-actions { flex-wrap: wrap; width: auto; justify-content: flex-end; }
+.library-page .library-filter-summary .view-switch button { min-height: 44px; min-width: 44px; }
+.library-page .view-switch button[aria-pressed=true] { background: #355f53; color: white; }
+.library-page .recipe-card-title svg, .library-page .recipe-card .recipe-card-nutrients dd { color: #355f53; }
+
+@media (max-width: 700px) {
+  .app-shell .library-page { padding-top: 20px; }
+  .library-page .page-heading { gap: 14px; margin-bottom: 14px; }
+  .library-page .page-heading > div:first-child p { display: none; }
+  .library-page .page-heading h1 { font-size: 28px; margin: 0; line-height: 1.2; }
+  .library-page .discovery-heading-actions { display: flex; align-items: center; gap: 10px; width: 100%; }
+  .library-page .discovery-heading-actions > button {
+    margin: 0;
+    align-self: center;
+    min-height: 44px;
+    justify-content: center;
+    flex: 1;
+    font-size: 13px;
+    padding: 6px 8px;
+    gap: 6px;
+    color: #355f53;
+    background: white;
+    border: 1px solid #c2d2c9;
+    border-radius: 9px;
+  }
+  .library-page .library-filter-summary { margin: 8px 0 12px; display: flex; align-items: center; flex-direction: row; gap: 6px; }
+  .library-page .recipe-card-title h2 { font-size: 20px; }
+  .library-page .recipe-card-image { height: 155px; }
+}
+@media (max-width: 380px) {
+  .library-options .library-filter-panel .library-toolbar { grid-template-columns: minmax(0, 1fr); }
+  .library-page .library-filter-summary { flex-wrap: wrap; }
+}
+@media (max-width: 340px) {
+  .library-page .recipe-card-image { height: 112px; }
+}

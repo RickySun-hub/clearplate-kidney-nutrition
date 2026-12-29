@@ -33,6 +33,16 @@ The food-label migration is independent of patient invitations. It creates the p
 
 A signed-in user can submit at most 20 new labels in a rolling day. The reviewer queue omits submitter IDs and photos. A reviewer can load the photo for a selected pending submission. Decisions require an independent reviewer, the current version and a review note. An approved item becomes searchable. Logging it preserves a food snapshot and catalog version. Review photos remain attached to the submission and are excluded from food logs. The migration does not automatically expire old submissions or photos. Define the retention and removal process before inviting real users to upload images.
 
+### Paged submissions
+
+The additive `food_review_pagination` migration installs `public.food_review_page(jsonb)` and its private implementation. It leaves the existing status, photo and decision functions in place. The page size is 50 and the cursor contains the exact update time and ID of the last returned row. Requests recheck the signed-in account and reviewer role. Personal replies appear before assigned work. A reviewer cannot decide their own submission.
+
+Before applying, verify the target, the earlier food review migration and the absence of both new functions. Run the SQL tests and the rollback rehearsal on an isolated database. The client falls back to a labeled limited list only if the page function is missing from the REST schema. Access failures do not use this fallback. After installation, confirm both signatures, execution grants and the schema refresh. To revert, switch back to the prior frontend and run [the scoped rollback](../supabase/rollback/food_review_pagination.sql). It removes the two new functions and refreshes the schema cache. It leaves existing tables and decisions intact.
+
+### Local reports
+
+The JSON exporter and preview share limits of 10,000 items and 5 MiB in UTF-8. Ordinary reports retain version 1. If repeated patient conversations would exceed the byte limit, version 2 stores each distinct conversation once and uses zero-based references from foods and meal reviews. The current viewer accepts both versions. For an older viewer, shorten the reporting period or omit conversations. Conversations remain opt-in. If neither encoding fits, no JSON file is downloaded. Choose a shorter range or turn off conversations before trying again.
+
 ## Extended checks
 
 Run `pnpm test:sql` for the full migration sequence and SQL tests. Use `pnpm test:care` for daily storage, `TEST_LEGACY=read pnpm test:care` for projected reads with original-format saves, and `TEST_LEGACY=1 pnpm test:care` for the direct legacy client. The scripts use temporary synthetic users and never request a project URL or service credentials.

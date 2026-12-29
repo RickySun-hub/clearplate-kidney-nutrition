@@ -143,6 +143,8 @@ export function createCareCloud(config, fetcher = fetch) {
       if (response.status === 429) throw new Error('Too many requests. Please wait and try again.');
       if (path === '/rest/v1/rpc/journal_action' && problem.code === 'PGRST202') throw Error('Daily journal storage is unavailable. The database upgrade is required.');
       if (path === '/rest/v1/rpc/journal_action' && response.status === 403) throw Error('This journal is not available to your account.');
+      if (path.endsWith('/food_review_page') && problem.code === 'PGRST202')
+        throw Object.assign(Error('The new review list is unavailable.'), { code: 'page_unavailable' });
       if (path === '/rest/v1/rpc/food_review_action') {
         const messages = {
           '40001': 'The submission changed. Refresh the review queue before continuing.',
@@ -198,6 +200,7 @@ export function createCareCloud(config, fetcher = fetch) {
     storageKey,
     forgetSession: () => { generation++; session = null; journal?.clear(); },
     async foodReview(action, payload = {}) {
+      if (action === 'page') return request('/rest/v1/rpc/food_review_page', { method: 'POST', body: { payload } });
       if (!['status', 'search', 'list', 'photo', 'submit', 'approve', 'needs-info', 'reject', 'merge'].includes(action)) throw new Error('Invalid food review action.');
       return request('/rest/v1/rpc/food_review_action', { method: 'POST', body: { action, payload } });
     },
@@ -307,14 +310,14 @@ export function createCareCloud(config, fetcher = fetch) {
       if (!response.ok) throw new Error('Signed out on this device. Cloud logout could not be confirmed.');
     },
     expandJournal: (months, version, scope) => enableJournal().expand(months, version, scope),
-    async own(selection) {
-      if (journal) return journal.own(selection);
+    async own(selection, preview = false) {
+      if (journal) return journal.own(selection, preview);
       const owner=account();if(!owner)throw new Error('Please sign in again.');
       const rows=await request(`/rest/v1/care_records?owner_id=eq.${owner.id}&select=owner_id,record,updated_at`);
       if(!Array.isArray(rows)||rows.length>1)throw new Error('Unexpected cloud record.');
       if(!rows.length)return null;
       if (rows[0]?.owner_id !== owner.id || typeof rows[0]?.updated_at !== 'string') throw Error('Unexpected cloud record.');
-      if (rows[0]?.record?.storageVersion === 2) return enableJournal().own(selection);
+      if (rows[0]?.record?.storageVersion === 2) return enableJournal().own(selection, preview);
       return {...rows[0],record:validateCareRecord(rows[0].record)};
     },
     async save(record, expectedVersion, scope) {
@@ -324,7 +327,7 @@ export function createCareCloud(config, fetcher = fetch) {
       const rows=expectedVersion===null
         ? await request('/rest/v1/care_records?on_conflict=owner_id',{method:'POST',prefer:'resolution=ignore-duplicates,return=representation',body:{owner_id:owner.id,record:snapshot,updated_at}})
         : await request(`/rest/v1/care_records?owner_id=eq.${owner.id}&updated_at=eq.${encodeURIComponent(expectedVersion)}`,{method:'PATCH',prefer:'return=representation',body:{record:snapshot,updated_at}});
-      if(!Array.isArray(rows)||rows.length!==1){const latest=await this.own();if(latest&&samePendingRecord(latest.record,snapshot))return latest;const error=new Error('Another device changed this record. Refresh the cloud record before retrying.');error.code='record_conflict';throw error;}
+      if(!Array.isArray(rows)||rows.length!==1){const latest=await this.own();if(latest&&samePendingRecord(latest.record,snapshot))return latest;const error=new Error('Another device changed this record. Refresh the cloud record before retrying.');error.code='record_conflict';error.latest=latest;throw error;}
       return {record:validateCareRecord(rows[0].record),updated_at:rows[0].updated_at};
     },
     async upload(record) {

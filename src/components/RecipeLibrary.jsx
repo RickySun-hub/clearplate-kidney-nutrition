@@ -1,6 +1,8 @@
+import './recipeLibrary.css';
 import DiscoveryVoice from './DiscoveryVoice';
 import { ArrowUpRight, Plus, Search, LayoutGrid, List, SlidersHorizontal } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
+import { useRecipeReturn } from '../hooks/useRecipeReturn';
 import { recipeImages } from "../data/seed";
 import recipeDetails from "../data/recipeDetails.json";
 import recipeMetadata from "../data/recipeMetadata.json";
@@ -11,12 +13,12 @@ export default function RecipeLibrary({ accessToken, recipes, details = recipeDe
   const [filters, setFilters] = useState(() => returnState?.filters ?? { ...DEFAULT_FILTERS });
   const [view, setView] = useState(returnState?.view ?? 'cards');
   const [snackOnly,setSnackOnly] = useState(returnState?.snackOnly ?? false);
-  const returnButton = useRef(null);
-  useLayoutEffect(() => {
-    returnButton.current?.focus();
-  }, []);
+  const [filtersOpen, setFiltersOpen] = useState(() => returnState?.filtersOpen ?? window.matchMedia('(min-width: 701px)').matches);
+  const [advancedOpen, setAdvancedOpen] = useState(returnState?.advancedOpen ?? false);
+  const activeFilters = Object.keys(DEFAULT_FILTERS).filter(key => key !== 'search' && filters[key] !== DEFAULT_FILTERS[key]).length + Number(snackOnly);
+  const returnButton = useRecipeReturn(returnState);
   function viewRecipe(recipe) {
-    onOpenRecipe(originalRecipe(recipe), { filters, view, snackOnly, recipeId: recipe.id });
+    onOpenRecipe(originalRecipe(recipe), { filters, view, snackOnly, filtersOpen, advancedOpen });
   }
   const snackIdeas = new Set(['hummus','artichoke-dip','fresh-tzatziki','mango-salsa-wontons','apple-muffin']);
   const enriched = useMemo(() => recipes.map((recipe) => enrichRecipe(recipe, details[recipe.id], recipeMetadata[recipe.id])), [recipes,details]);
@@ -32,25 +34,27 @@ export default function RecipeLibrary({ accessToken, recipes, details = recipeDe
 
   return (
     <main className="library-page">
-      <header className="page-heading"><div><h1>Recipe library</h1><p>Browse ingredients and cooking instructions. Choose a portion when you are ready to log what you ate.</p></div><div className="discovery-heading-actions"><DiscoveryVoice accessToken={accessToken} kind="recipes" onApply={({search}) => {setFilters({...DEFAULT_FILTERS,search});setSnackOnly(false);}} /><button className="secondary-button" onClick={onImport}>Import a recipe</button></div></header>
-      <div className="recipe-category-tabs" role="group" aria-label="Browse recipe collections"><button aria-pressed={!filters.source && !snackOnly} onClick={() => {setFilters(current => ({...current,source:''}));setSnackOnly(false);}}>All recipes <span>{recipes.length}</span></button><button aria-pressed={snackOnly} onClick={() => {setFilters(current => ({...current,source:''}));setSnackOnly(true);}}>Small plates & snacks</button><button aria-pressed={filters.source === 'full'} onClick={() => {setFilters(current => ({...current,source:'full'}));setSnackOnly(false);}}>With cooking instructions</button></div>
-      <div className="library-filter-panel">
-
-        <div className="library-toolbar">
-          <label className="search-field"><Search size={20} /><input aria-label="Search recipe names and ingredients" value={filters.search} onChange={setFilter("search")} placeholder="Search names or ingredients" /></label>
-          <label className="library-filter-field">Category<select value={filters.category} onChange={setFilter("category")}><option value="">All categories</option>{categories.map((item) => <option key={item}>{item}</option>)}</select></label>
-          <label className="library-filter-field">Sort by<select value={filters.sort} onChange={setFilter("sort")}><option value="name">Name A–Z</option><option value="sodium">Sodium: ascending</option><option value="protein">Protein: ascending</option><option value="potassium">Potassium: ascending</option></select></label>
+      <header className="page-heading"><div><h1>Recipe library</h1><p>Browse ingredients and cooking instructions. Choose a portion when you are ready to log what you ate.</p></div><div className="discovery-heading-actions"><DiscoveryVoice accessToken={accessToken} kind="recipes" onApply={({search}) => {setFilters({...DEFAULT_FILTERS,search});setSnackOnly(false);}} /><button className="secondary-button" onClick={onImport}>Import recipe</button></div></header>
+      <label className="search-field"><Search size={20} /><input aria-label="Search recipe names and ingredients" value={filters.search} onChange={setFilter("search")} placeholder="Search names or ingredients" /></label>
+      <details className="library-options" open={filtersOpen} onToggle={e => setFiltersOpen(e.currentTarget.open)}>
+        <summary>Filters &amp; sort{activeFilters > 0 && <span> ({activeFilters})</span>}</summary>
+        <div className="recipe-category-tabs" role="group" aria-label="Browse recipe collections"><button aria-pressed={!filters.source && !snackOnly} onClick={() => {setFilters(current => ({...current,source:''}));setSnackOnly(false);}}>All recipes <span>{recipes.length}</span></button><button aria-pressed={snackOnly} onClick={() => {setFilters(current => ({...current,source:''}));setSnackOnly(true);}}>Small plates & snacks</button><button aria-pressed={filters.source === 'full'} onClick={() => {setFilters(current => ({...current,source:'full'}));setSnackOnly(false);}}>With cooking instructions</button></div>
+        <div className="library-filter-panel">
+          <div className="library-toolbar">
+            <label className="library-filter-field">Category<select value={filters.category} onChange={setFilter("category")}><option value="">All categories</option>{categories.map((item) => <option key={item}>{item}</option>)}</select></label>
+            <label className="library-filter-field">Sort by<select value={filters.sort} onChange={setFilter("sort")}><option value="name">Name A–Z</option><option value="sodium">Sodium: ascending</option><option value="protein">Protein: ascending</option><option value="potassium">Potassium: ascending</option></select></label>
+          </div>
+          <details className="advanced-filters" open={advancedOpen} onToggle={event => setAdvancedOpen(event.currentTarget.open)}><summary><SlidersHorizontal size={17} /> More filters <span>Diet, preparation & nutrient limits</span></summary><div className="library-filter-grid">
+            <label className="library-filter-field">Diet (draft)<select value={filters.diet} onChange={setFilter("diet")}><option value="">All / unknown diets</option><option value="vegetarian">Vegetarian ingredients (draft)</option><option value="vegan">Vegan ingredients (draft)</option></select></label>
+            <label className="library-filter-field">Preparation<select value={filters.preparation} onChange={setFilter("preparation")}><option value="">All preparations</option><option value="no-cook">No-cook assembly (draft)</option></select></label>
+            <label className="library-filter-field">Source completeness<select value={filters.source} onChange={setFilter("source")}><option value="">All sources</option><option value="full">Ingredients + steps available</option><option value="nutrition-only">Nutrition only / missing recipe</option></select></label>
+            {[['maxSodium', 'Sodium ceiling (mg)'], ['maxProtein', 'Protein ceiling (g)'], ['maxPotassium', 'Potassium ceiling (mg)']].map(([key, label]) => <label className="library-filter-field" key={key}>{label}<input type="number" min="0" step="any" value={filters[key]} onChange={setFilter(key)} placeholder="No ceiling" /></label>)}
+          </div>
+          <p className="library-filter-help">Ceilings apply to workbook values per serving and exclude unknown values. Diet and preparation annotations are unreviewed drafts from available ingredients and steps; uncertain diets are excluded. No-cook assembly may require precooked ingredients. These filters do not indicate clinical suitability.</p>
+          </details>
         </div>
-        <details className="advanced-filters"><summary><SlidersHorizontal size={17} /> More filters <span>Diet, preparation & nutrient limits</span></summary><div className="library-filter-grid">
-          <label className="library-filter-field">Diet (draft)<select value={filters.diet} onChange={setFilter("diet")}><option value="">All / unknown diets</option><option value="vegetarian">Vegetarian ingredients (draft)</option><option value="vegan">Vegan ingredients (draft)</option></select></label>
-          <label className="library-filter-field">Preparation<select value={filters.preparation} onChange={setFilter("preparation")}><option value="">All preparations</option><option value="no-cook">No-cook assembly (draft)</option></select></label>
-          <label className="library-filter-field">Source completeness<select value={filters.source} onChange={setFilter("source")}><option value="">All sources</option><option value="full">Ingredients + steps available</option><option value="nutrition-only">Nutrition only / missing recipe</option></select></label>
-          {[['maxSodium', 'Sodium ceiling (mg)'], ['maxProtein', 'Protein ceiling (g)'], ['maxPotassium', 'Potassium ceiling (mg)']].map(([key, label]) => <label className="library-filter-field" key={key}>{label}<input type="number" min="0" step="any" value={filters[key]} onChange={setFilter(key)} placeholder="No ceiling" /></label>)}
-        </div>
-        <p className="library-filter-help">Ceilings apply to workbook values per serving and exclude unknown values. Diet and preparation annotations are unreviewed drafts from available ingredients and steps; uncertain diets are excluded. No-cook assembly may require precooked ingredients. These filters do not indicate clinical suitability.</p>
-        </details>
-      </div>
-      <div className="library-filter-summary"><span role="status" aria-live="polite">{filtered.length} of {recipes.length} recipes</span><div className="library-display-actions"><button type="button" className="library-clear-filters" onClick={clearFilters}>Clear filters</button><div className="view-switch" aria-label="Recipe display"><button type="button" aria-label="Card view" aria-pressed={view === 'cards'} onClick={() => setView('cards')}><LayoutGrid size={18} /></button><button type="button" aria-label="Table view" aria-pressed={view === 'table'} onClick={() => setView('table')}><List size={18} /></button></div></div></div>
+      </details>
+      <div className="library-filter-summary"><span role="status" aria-live="polite">{filtered.length} of {recipes.length} recipes</span><div className="library-display-actions">{(filters.search || activeFilters > 0) && <button type="button" className="library-clear-filters" onClick={clearFilters}>Clear filters</button>}<div className="view-switch" aria-label="Recipe display"><button type="button" aria-label="Card view" aria-pressed={view === 'cards'} onClick={() => setView('cards')}><LayoutGrid size={18} /></button><button type="button" aria-label="Table view" aria-pressed={view === 'table'} onClick={() => setView('table')}><List size={18} /></button></div></div></div>
       {filtered.length > 0 && (view === 'cards' ? <div className="recipe-card-grid">{filtered.map((recipe) => <article className="recipe-card" key={recipe.id}>
         <button className="recipe-card-open" type="button" ref={recipe.id === returnState?.recipeId ? returnButton : null} onClick={() => viewRecipe(recipe)} aria-label={`View ${recipe.name} recipe`}>
           <div className="recipe-card-image">{recipeImages[recipe.id] ? <img src={recipeImages[recipe.id]} alt="" loading="lazy" /> : <div className="recipe-card-placeholder"><BookPlaceholder /></div>}<span className="recipe-card-category">{recipe.category}</span></div>

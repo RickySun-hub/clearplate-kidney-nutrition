@@ -79,7 +79,12 @@ try {
     await editor.getByRole('spinbutton', { name: 'Amount' }).fill('1.5');
     await button(editor, 'Save changes').click();
     await button(page, 'Retry unsynced save').waitFor();
+    page.once('dialog', dialog => {
+      assert.match(dialog.message(), /Discard your changes to this food/);
+      return dialog.accept();
+    });
     await editor.getByRole('button', { name: /Cancel|Close/ }).first().click();
+    await button(page, 'Retry unsynced save').waitFor();
     await button(page, 'History').click();
     await alert(page).waitFor();
     assert.equal(state.data.entries[0].servings, 1);

@@ -56,7 +56,7 @@ try {
   const port = String(server.httpServer.address().port);
   const browser = (name, legacy = '') => run(node, ['scripts/browser-' + name + '.mjs'],
     { TEST_PRODUCTION: '1', TEST_PORT: port, TEST_LEGACY: legacy });
-  for (const suite of ['preview', 'resilience', 'journal', 'food-log', 'layout']) {
+  for (const suite of ['preview', 'resilience', 'journal', 'food-log', 'navigation', 'recovery', 'layout']) {
     await check(suite, () => browser(suite));
   }
   for (const [mode, flag] of [['daily', ''], ['projected', 'read'], ['legacy', '1']]) {

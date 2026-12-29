@@ -62,7 +62,26 @@ export function createFoodReviewDemo({ reviewer = false, accountId, store = crea
         return [...state.catalog.values()].filter(row => row.food.barcode === query || row.food.name.toLowerCase().includes(query.toLowerCase()))
           .sort((a, b) => b.order - a.order).slice(0, 30).map(({ id, version, food }) => clone({ id, version, food }));
       }
-      if (action === 'list') return [...state.submissions.values()].filter(row => isReviewer ? ['pending', 'needs-info'].includes(row.status) : row.owner_id === actor)
+      if (action === 'page') {
+        const all = [...state.submissions.values()];
+        const mine = all.filter(r => r.owner_id === actor).sort((a,b) => b.order - a.order);
+        const assigned = isReviewer ? all.filter(r => r.owner_id !== actor).sort((a,b) => a.order - b.order) : [];
+        const groups = {
+          mine, reply: mine.filter(r => r.status === 'needs-info'),
+          reviewed: mine.filter(r => ['approved','rejected','merged'].includes(r.status)),
+          pending: assigned.filter(r => r.status === 'pending'),
+          waiting: assigned.filter(r => r.status === 'needs-info'),
+        };
+        const counts = Object.fromEntries(Object.entries(groups).map(([k, list]) => [k, list.length]));
+        const queue = !payload.queue || payload.queue === 'auto'
+          ? counts.reply ? 'reply' : isReviewer && counts.pending ? 'pending' : isReviewer && counts.waiting ? 'waiting' : isReviewer && !counts.mine ? 'pending' : 'mine'
+          : payload.queue;
+        if (!Object.hasOwn(groups, queue) || (!isReviewer && ['pending','waiting'].includes(queue))) throw Error('Invalid queue');
+        const offset = payload.after ? groups[queue].findIndex(row => row.id === payload.after.id) + 1 : 0;
+        const rows = groups[queue].slice(offset, offset + 50).map(visibleSubmission);
+        return { reviewer:isReviewer, queue, counts, rows, next: offset + 50 < counts[queue] ? {id:rows.at(-1).id} : null };
+      }
+      if (action === 'list') return [...state.submissions.values()].filter(row => isReviewer ? row.owner_id !== actor && ['pending', 'needs-info'].includes(row.status) : row.owner_id === actor)
         .sort((a, b) => isReviewer ? a.order - b.order : b.order - a.order).slice(0, 100).map(visibleSubmission);
       if (action === 'submit') {
         const food = checkedFood(payload.food);

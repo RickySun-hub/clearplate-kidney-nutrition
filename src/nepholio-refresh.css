@@ -9,8 +9,6 @@ html,body,.app-shell { background:#f4f7f3; color:var(--text); }
 button,input,select { font-size:inherit; }
 button,a,input,select,summary { -webkit-tap-highlight-color:transparent; }
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible { outline:3px solid #72a79a; outline-offset:3px; }
-.app-shell { padding-left:228px; }
-.topbar { width:228px; padding:34px 20px 24px; background:#fbfcf9; border-color:#e2e9e1; gap:48px; z-index:20; }
 .brand { color:#355f53; font-size:27px; }
 .topbar nav button { font-size:15px; min-height:50px; border-radius:10px; color:#60746e; }
 .topbar nav button.active { background:#355f53; color:white; }
@@ -99,7 +97,6 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,su
 .local-preview-bar { position:relative; z-index:25; min-height:40px; display:flex; justify-content:space-between; align-items:center; gap:12px; background:#e6eee5; color:#355846; padding:7px 22px; font-size:12px; }
 .local-preview-bar nav { display:flex; flex-wrap:wrap; gap:16px; align-items:center; }
 .local-preview-bar a,.local-preview-bar button { font-size:12px; color:#355846; background:none; border:0; padding:2px; text-decoration:underline; cursor:pointer; }
-body:has(.local-preview-bar) .topbar { top:40px; height:calc(100dvh - 40px); }
 .preview-account { padding:48px; max-width:900px; }
 .preview-account h1 { margin-bottom:16px; }
 .preview-account p { margin-bottom:24px; line-height:1.7; }
@@ -124,19 +121,11 @@ body:has(.local-preview-bar) .topbar { top:40px; height:calc(100dvh - 40px); }
  .today-overview > *,.patient-today .today-overview .nutrient-band { padding:17px; }
 }
 @media (max-width:800px) {
- .app-shell { padding-left:0; }
- .topbar { position:sticky; top:0; width:100%; height:auto; padding:18px 20px 0; display:grid; grid-template-columns:1fr auto; gap:16px; }
- body:has(.local-preview-bar) .topbar { top:0; height:auto; }
- .topbar nav { grid-column:1/-1; flex-direction:row; gap:4px; padding-bottom:12px; }
- .topbar nav button { flex:1; padding:8px; justify-content:center; font-size:13px; min-height:44px; }
- .topbar nav button:last-child { display:flex; }
- .sidebar-profile { display:none; }
  .patient-today .dashboard-main { padding:26px 22px; }
  .patient-today .dashboard-rail { padding:0 22px 24px; }
  .local-preview-bar { flex-wrap:wrap; }
 }
 @media (max-width:540px) {
- .topbar nav button { flex-direction:column; gap:5px; font-size:12px; }
  .patient-today .dashboard-main { padding:24px 16px; }
  .patient-today .dashboard-heading h1 { font-size:30px; }
  .today-overview { grid-template-columns:1fr 1fr; }

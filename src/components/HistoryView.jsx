@@ -13,6 +13,8 @@ import { buildCalendarMonth, historyDayStatus } from "../utils/history";
 import { formatAmount, formatNutrientCoverage, localDateKey, nutrientCoverage, nutrientDisplay, nutrientProgressState } from "../utils/nutrition";
 import { NUTRIENTS, normalizeNutrientPreferences } from '../utils/nutrientCatalog';
 import { mealSections, mealLabel } from '../utils/meals';
+import { useRecipeReturn } from '../hooks/useRecipeReturn';
+import { foldedVoiceRecipe } from '../utils/cookingSalt';
 import { ingredientAmount } from '../utils/recipeRecording';
 
 import { isEstimatedFoodEntry, reviewDays } from '../utils/rdReview';
@@ -68,13 +70,15 @@ function NutritionCard({ label, value, progress, status }) {
   );
 }
 
-function RecordedFood({ entry, food, onEdit }) {
+function RecordedFood({ entry, food, onEdit, onOpenRecipe, trigger }) {
   const model = food?.recipeCustomization;
   const timeNote = entry.timeSource === 'recording-time' ? ' (logging time)' : ' (scheduled time)';
   return (
     <article>
       <div>
-        <strong>{food?.name || 'Recipe unavailable'}</strong>
+        {onOpenRecipe ? <button type="button" ref={trigger} className="history-view-recipe"
+          onClick={() => onOpenRecipe(entry)} aria-label={'View ' + food.name + ' recipe'}>{food.name}</button>
+          : <strong>{food?.name || 'Recipe unavailable'}</strong>}
         <small>
           {mealLabel(entry)} · {entry.time || 'Time not recorded'}
           {entry.time && entry.timeSource !== 'user-recorded' && timeNote} · {formatAmount(entry.servings, 2)} servings
@@ -98,14 +102,16 @@ function RecordedFood({ entry, food, onEdit }) {
   );
 }
 
-export default function HistoryView({ fluidForm: sharedFluidForm, needsMonth, loadMonth, entries, recipesById, profile: currentProfile, dayRecords = {}, onEdit, onSaveFluids, onToggleComplete }) {
+export default function HistoryView({ returnState, onOpenRecipe, fluidForm: sharedFluidForm, needsMonth, loadMonth, entries, recipesById, profile: currentProfile, dayRecords = {}, onEdit, onSaveFluids, onToggleComplete }) {
   const today = localDateKey();
   const recentDays = useMemo(() => {
     const weekStart = dateFromKey(today);
     weekStart.setDate(weekStart.getDate() - 6);
     return reviewDays(entries, recipesById, currentProfile, dayRecords, localDateKey(weekStart), today);
   }, [entries, recipesById, currentProfile, dayRecords, today]);
+  const trigger = useRecipeReturn(returnState);
   const [selectedDate, setSelectedDate] = useState(() => {
+    if (returnState?.date && !needsMonth?.(returnState.date)) return returnState.date;
     const latestFood = entries.reduce((latest, entry) => entry.date > latest ? entry.date : latest, '');
     // A day with only an unlinked drink is still a real journal day.
     return Object.keys(dayRecords).reduce((latest, key) =>
@@ -271,6 +277,8 @@ export default function HistoryView({ fluidForm: sharedFluidForm, needsMonth, lo
             <h3>Food details & corrections</h3>
             {selectedReport.items.map(entry => (
               <RecordedFood key={entry.id} entry={entry} onEdit={onEdit}
+                onOpenRecipe={entry.recipeId && recipesById[entry.recipeId] && (entry.source !== 'custom' || entry.customFood) && !foldedVoiceRecipe(entry) ? onOpenRecipe : null}
+                trigger={entry.id === returnState?.entryId ? trigger : null}
                 food={entry.source === 'custom' ? entry.customFood : recipesById[entry.recipeId]} />
             ))}
             <p className="history-report-note">

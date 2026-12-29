@@ -29,3 +29,7 @@
 @media (max-width: 600px) {
   .cooked-meal-modal input, .cooked-meal-modal select { font-size: 16px; }
 }
+
+.edit-food-fields { display: contents; }
+.edit-food-dialog .journal-changed { padding: 12px; border-radius: 8px; background: #fff4dc; color: #624614; line-height: 1.45; }
+.edit-food-dialog .journal-changed p { margin: 4px 0 0; }

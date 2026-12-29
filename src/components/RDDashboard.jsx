@@ -5,7 +5,7 @@ import { reviewDays, reviewDateRange, reviewQuality, rankNutrientSources, isEsti
 import { NUTRIENTS, normalizeNutrientPreferences } from '../utils/nutrientCatalog.js';
 import { detailedNutritionFor, nutrientCoverage, formatAmount, localDateKey } from '../utils/nutrition.js';
 import { foldedVoiceRecipe } from '../utils/cookingSalt.js';
-import { createDeviceReport, reportCsv, validateDeviceReport } from '../utils/rdReport.js';
+import { checkReportSize, createDeviceReport, encodeDeviceReport, reportCsv, validateDeviceReport } from '../utils/rdReport.js';
 import './RDDashboard.css';
 
 const timestamp = value => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Not available';
@@ -15,7 +15,8 @@ function download(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function Words({ turns = [] }) {
-  return turns.length ? <details className="rd-words"><summary>Patient’s words & conversation</summary><p className="rd-muted">Voice text may contain recognition errors.</p>{turns.map((turn, index) => <div key={index}><strong>{turn.role === 'user' ? 'Patient' : 'Assistant'}</strong><p>{turn.content}</p></div>)}</details> : null;
+  const [open, setOpen] = useState(false);
+  return turns.length ? <details className="rd-words" onToggle={event => setOpen(event.currentTarget.open)}><summary>Patient’s words & conversation</summary><p className="rd-muted">Voice text may contain recognition errors.</p>{open && turns.map((turn, index) => <div key={index}><strong>{turn.role === 'user' ? 'Patient' : 'Assistant'}</strong><p>{turn.content}</p></div>)}</details> : null;
 }
 const targetText = (target, unit) => target.min == null && target.max == null ? 'Not saved' : target.min == null ? `Max ${formatAmount(target.max)} ${unit}/day` : target.max == null ? `Min ${formatAmount(target.min)} ${unit}/day` : `${formatAmount(target.min)}–${formatAmount(target.max)} ${unit}/day`;
 
@@ -74,10 +75,12 @@ export default function RDDashboard({ entries = [], recipesById = {}, profile = 
   const [selected, setSelected] = useState(() => normalizeNutrientPreferences(profile).trackedNutrients);
   const [includeWords, setIncludeWords] = useState(false);
   const [metric, setMetric] = useState('sodium');
+  const [exportError, setExportError] = useState('');
   const [imported, setImported] = useState(null), [importError, setImportError] = useState('');
   const range = reviewDateRange(start, end);
   const loadingRange = changing || (loadedRange && (start !== loadedRange.start || end !== loadedRange.end));
   function chooseRange(from, through) {
+    setExportError('');
     setStart(from);
     setEnd(through);
     setQualityDate(null);
@@ -112,12 +115,17 @@ export default function RDDashboard({ entries = [], recipesById = {}, profile = 
     if (range.error || loadingRange) return;
     const report = createDeviceReport({ start, end, selected, rows, daily, includeWords, coverage: nutrientCoverage(filtered, recipesById) });
     const name = `nepholio-${start}-${end}.${format}`;
-    if (format === 'csv') download(name, reportCsv(report), 'text/csv;charset=utf-8');
-    else download(name, JSON.stringify(report), 'application/json');
+    setExportError('');
+    try {
+      if (format === 'csv') download(name, reportCsv(report), 'text/csv;charset=utf-8');
+      else download(name, encodeDeviceReport(report), 'application/json');
+    } catch (error) {
+      setExportError(error.message || 'Could not create report.');
+    }
   }
   async function importReport(event) {
     const file = event.target.files?.[0]; event.target.value = ''; if (!file) return;
-    try { if (file.size > 5 * 1024 * 1024) throw new Error('Report must be smaller than 5 MB.'); setImported(validateDeviceReport(JSON.parse(await file.text()))); setImportError(''); }
+    try { checkReportSize(file.size); setImported(validateDeviceReport(JSON.parse(await file.text()))); setImportError(''); }
     catch (error) { setImported(null); setImportError(error.message || 'Could not read report.'); }
   }
   return <section className="rd-review" aria-labelledby="rd-patient-title">
@@ -126,9 +134,10 @@ export default function RDDashboard({ entries = [], recipesById = {}, profile = 
       <div className="rd-identity"><div><h1 id="rd-patient-title">{profile.name || 'Name not recorded'}</h1><p>{[profile.condition, profile.stage, profile.treatment].filter(Boolean).join(' · ') || 'Profile details not recorded'}</p></div><div className="rd-updated"><span>Record updated</span><strong>{timestamp(updatedAt)}</strong><small>File {sharedIdentity?.slice(0, 8)}</small></div></div>
       <div className="rd-range"><label>From<input type="date" value={start} onChange={e => chooseRange(e.target.value, end)} /></label><label>Through<input type="date" value={end} onChange={e => chooseRange(start, e.target.value)} /></label>
         <details className="rd-tools"><summary><Download size={16} />Export & report tools</summary><div><p>Includes dates, food and serving details, sources, timestamps and {selected.length} selected nutrients. JSON also includes daily recording and meal confirmations. Choose nutrients in Food log.</p>
-        <label><input type="checkbox" checked={includeWords} onChange={event => setIncludeWords(event.target.checked)} /> Include patient conversations in exports</label>
+        <label><input type="checkbox" checked={includeWords} onChange={event => { setExportError(''); setIncludeWords(event.target.checked); }} /> Include patient conversations in exports</label>
         <button disabled={Boolean(range.error || loadingRange)} onClick={() => exportReport('csv')}>Export CSV</button>
         <button disabled={Boolean(range.error || loadingRange)} onClick={() => exportReport('json')}>Export JSON</button>
+        {exportError && <p role="alert">{exportError}</p>}
         <details><summary>Preview a saved JSON report</summary><label>Local report<input type="file" accept=".json,application/json" onChange={importReport} /></label>{importError && <p role="alert">{importError}</p>}{imported && <><p>{imported.rows.length} items · local preview, not this patient’s cloud record</p><button onClick={() => setImported(null)}>Clear preview</button><div className="rd-imported">{imported.rows.map((r, i) => <details key={i}><summary>{r.date} · {r.name} · {formatAmount(r.servings, 2)} servings</summary><p>Meal time: {r.time || 'Unknown'}</p><dl>{nutrients.map(n => <div key={n.key}><dt>{n.label}</dt><dd>{formatAmount(r.nutrients[n.key], 2)} {n.unit}</dd></div>)}</dl><Words turns={r.conversation} /></details>)}</div></>}</details></div></details>
       </div>
     </header>

@@ -10,7 +10,6 @@
 html, body, .app-shell { background: #f7f7f8; color: var(--text); }
 button, input, select { font-family: inherit; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 3px solid #002fa75c; outline-offset: 3px; }
-.app-shell { padding-left: 224px; }
 .topbar { position: fixed; inset: 0 auto 0 0; height: 100dvh; width: 224px; padding: 38px 22px 24px; display: flex; flex-direction: column; align-items: stretch; gap: 48px; border-bottom: 0; border-right: 1px solid var(--border); background: #fff; }
 .brand { font-size: 25px; letter-spacing: -1px; color: #002fa7; }
 .brand svg { width: 27px; }
@@ -149,20 +148,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (min-width: 1600px) { .dashboard-main { padding: 55px 48px; } .recipe-card-image { height: 210px; } }
 @media (max-width: 1250px) { .dashboard-layout { grid-template-columns: minmax(0, 1fr); } .dashboard-rail { margin: 0 36px 30px; padding: 24px 0 0; border-left: 0; border-top: 1px solid var(--border); display: grid; grid-template-columns: 1fr 1fr; gap: 30px; } .plan-summary { margin-top: 0; } .recipe-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .recipe-detail-body { grid-template-columns: minmax(0, 1fr); } .recipe-detail-body .ingredient-panel { position: static; } }
 @media (max-width: 900px) {
-  .app-shell { padding-left: 0; }
-  .topbar { position: sticky; inset: auto; top: 0; height: auto; width: 100%; padding: 18px 24px 0; display: grid; grid-template-columns: 1fr auto; gap: 18px; border-right: 0; border-bottom: 1px solid var(--border); }
   .brand { font-size: 23px; }
-  .topbar nav { grid-column: 1 / -1; order: 3; flex-direction: row; gap: 4px; padding-bottom: 12px; }
-  .topbar nav button { width: auto; flex: 1; min-height: 40px; justify-content: center; padding: 0 8px; font-size: 12px; gap: 7px; }
-  .sidebar-profile { margin: 0; padding: 0; border: 0; }
-  .sidebar-profile > div { display: none; }
   .dashboard-main, .library-page, .planner-page, .history-page, .recipe-detail-page { padding: 30px 24px; }
   .dashboard-rail { margin: 0 24px 24px; }
 }
 @media (max-width: 600px) {
-  .topbar { padding: 16px 16px 0; gap: 14px; }
-  .topbar nav button { font-size: 10px; gap: 5px; flex-direction: column; padding: 6px 4px; }
-  .topbar nav button svg { width: 17px; height: 17px; }
   .dashboard-main, .library-page, .planner-page, .history-page, .recipe-detail-page { padding: 28px 16px; }
   .dashboard-heading h1, .page-heading h1 { font-size: 32px; }
   .dashboard-heading p, .page-heading p { font-size: 13px; }

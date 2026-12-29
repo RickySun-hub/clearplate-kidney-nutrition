@@ -22,6 +22,6 @@ export default function FoodReviewNotice({client,onOpen}){
  const count=foodReviewUpdateCount(status);
  return <aside className="food-review-entry" aria-label="Food review updates">
   <button type="button" className="food-review-entry-link" onClick={onOpen}>Food submissions{count>0&&<span className="food-review-count" aria-label={`${count} food review updates`}>{count}</span>}</button>
-  <details className="food-review-entry-details"><summary>{error?'Updates unavailable':'Updates'}</summary><p role="status">{error?'Review updates unavailable. Open submissions to retry.':status?`${status.needsInfo||0} of your submissions need more information · ${status.reviewed||0} reviewed submissions.${status.reviewer?` ${status.pending||0} awaiting review.`:''} Updated every minute while this page is visible.`:'Checking food review updates…'}</p></details>
+  <details className="food-review-entry-details"><summary>{error?'Updates unavailable':'Updates'}</summary><p role="status">{error?'Review updates unavailable. Open submissions to retry.':status?`${status.needsInfo||0} of your submissions need more information · ${status.reviewed||0} reviewed submissions.${status.reviewer?` ${status.pending||0} in the review queue, including requests for more information.`:''} Updated every minute while this page is visible.`:'Checking food review updates…'}</p></details>
  </aside>;
 }

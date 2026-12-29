@@ -6,6 +6,8 @@ import CareConnection from './components/CareConnection';
 import FoodReviewNotice from './components/FoodReviewNotice';
 import Logo from './components/Logo';
 import UnsyncedDraft from './components/UnsyncedDraft';
+import { EditorContext, useEditorRegistry } from './hooks/useEditorGuard';
+import { usePageReturn } from './hooks/usePageReturn';
 import { useJournalSync } from './hooks/useJournalSync';
 import { useLocalDay } from './hooks/useLocalDay';
 import { useRecipeLibrary } from './hooks/useRecipeLibrary';
@@ -41,12 +43,16 @@ const EditFoodModal = lazySection('the food editor', () => import("./components/
 const detailReturnLabels = {
   today: "today’s meals",
   recipes: "recipes",
+  history: "food history",
 };
 
 const localPreview = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname) && new URLSearchParams(window.location.search).get('preview') === 'local';
 
 export default function App({emailNotice=""}) {
   const section = useSectionNavigation();
+  const editors = useEditorRegistry();
+  const recipeVisits = useRef(new Map());
+  const returningRecipe = useRef(false);
   const fluidForm = useRef(null);
   const [logoutNotice, setLogoutNotice] = useState('');
   const [connectionGeneration, setConnectionGeneration] = useState(0);
@@ -85,7 +91,9 @@ export default function App({emailNotice=""}) {
   const [mealDialog, setMealDialog] = useState({ open: false, recipeId: null, initialMeal: null });
   const [customDialog, setCustomDialog] = useState(false);
   const [usdaDialog, setUsdaDialog] = useState(false);
-  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [voiceDate, setVoiceDate] = useState(null);
+  const voiceGuard = useRef(null);
+  const voiceOpen = Boolean(voiceDate);
   const [removal, setRemoval] = useState(null);
   const [editingEntry, setEditingEntry] = useState(null);
   const [actionNotice, setActionNotice] = useState('');
@@ -101,8 +109,10 @@ export default function App({emailNotice=""}) {
     setCustomDialog(false); setUsdaDialog(false); setImportOpen(false);
     setDetailView(null); setCareOpen(false); setDietitianDemoOpen(false);
     setFoodReviewOpen(false); setFoodReviewBarcode(''); closingWorkspace.current = false;
-    setCareInvites(0); setVoiceOpen(false); setEditingEntry(null); setActionNotice('');
-    recipeLibraryReturn.current = null;
+    setCareInvites(0); setVoiceDate(null); setEditingEntry(null); setActionNotice('');
+    recipeReturn.current = null;
+    recipeVisits.current.clear();
+    returningRecipe.current = false;
     if (!session) {
       if (patientPageFromHash(window.location.hash) || window.location.hash === '#food-submissions') {
         window.history.replaceState(null, '', window.location.pathname + window.location.search + '#signin');
@@ -126,26 +136,39 @@ export default function App({emailNotice=""}) {
     } catch { /* Use the current sign-in page. */ }
     return rd ? 'dietitian' : undefined;
   }
-  const { record, careSession, cloudReady, cloudLoadError, syncStatus, storageError, recovering, drafts,
+  const { record, careSession, cloudReady, cloudLoadError, syncStatus, storageError, recovering, drafts, incoming, readIncoming,
     connectSession, persist, needsMonth, withDates, usualEntries, retryPending, canSignOut, sessionEpoch, epoch, isCurrent } = useJournalSync({
-      onReset: resetWorkspace, onReady: openWorkspaceForProfile, onNotice: setActionNotice, defaultRole,
+      onReset: resetWorkspace, onReady: openWorkspaceForProfile, onNotice: setActionNotice, defaultRole, editors,
+      editorOpen: Boolean(profileOpen || voiceOpen || customDialog || usdaDialog || mealDialog.open || editingEntry ||
+        importOpen || removal || onboardingBusy || verifyingSession || activeTab === 'recipe-detail'),
     });
   const { profile, entries, dayRecords, customRecipes, customRecipeDetails } = record;
   const pendingCloud = drafts[0];
   const patientReady = cloudReady && profile.accountRole !== 'dietitian' && !needsOnboarding(profile);
   const needsRecipes = ['today', 'recipes', 'recipe-detail'].includes(activeTab) || editingEntry || mealDialog.open
-    || (activeTab === 'history' && entries.some(entry => entry.source === 'recipe'));
+    || (activeTab === 'history' && entries.some(entry => entry.recipeId));
   const catalog = useRecipeLibrary(Boolean(patientReady && needsRecipes), customRecipes, customRecipeDetails);
   const { recipes, recipeDetails, recipesById } = catalog;
-  const recipeLibraryReturn = useRef(null);
+  const recipeReturn = useRef(null);
   useEffect(() => {
-    if (!['recipes', 'recipe-detail'].includes(activeTab)) recipeLibraryReturn.current = null;
+    if (activeTab !== 'recipe-detail' && recipeReturn.current?.tab !== activeTab) recipeReturn.current = null;
   }, [activeTab]);
+  const source = recipeReturn.current?.accountId === careSession?.account?.id && recipeReturn.current?.tab === activeTab
+    ? recipeReturn.current : null;
+  useEffect(() => {
+    if (!patientReady) return;
+    const previous = document.title;
+    const title = foodReviewOpen ? 'Food submissions' : {
+      today: 'Today', recipes: 'Recipes', history: 'Food history', 'recipe-detail': 'Recipe details', connection: 'My dietitian',
+    }[activeTab];
+    if (title) document.title = title + ' · Nepholio';
+    return () => { document.title = previous; };
+  }, [patientReady, activeTab, foodReviewOpen]);
   const [detailView, setDetailView] = useState(null);
   const today = useLocalDay();
 
   async function logOut(client = careSession?.client) {
-    if (!canSignOut()) return false;
+    if (!canSignOut() || fluidForm.current?.canLeave() === false) return false;
     let logoutEpoch;
     const result = await signOutAccount(client, () => {
       void connectSession(null);
@@ -172,7 +195,7 @@ export default function App({emailNotice=""}) {
       save(base.profile, appendFoods(base.entries, items, catalog, today, recordedAt)));
     if (!saved) return false;
     setMealDialog({ open: false, recipeId: null, initialMeal: null });
-    navigateTo('today');
+    navigateTo('today', true);
     if (items.some(item => item.date && item.date !== today)) {
       setActionNotice('Saved to the selected date. Open History to review your meal.');
     }
@@ -181,15 +204,15 @@ export default function App({emailNotice=""}) {
   const addCustomFood = item => addRecipes([item]);
 
   const saveVoiceMeal = async batch => {
-    const next = appendVoiceMeal(entries, batch, today);
+    const next = appendVoiceMeal(entries, batch, voiceDate);
     return next === entries || persist(profile, next);
   };
 
   const reviewMeal = (meal, status, conversation) => {
-    const day = dayRecords[today];
+    const day = dayRecords[voiceDate];
     const review = { status, conversation, reviewedAt: new Date().toISOString() };
     const mealReviews = { ...day?.mealReviews, [meal]: review };
-    return persist(profile, entries, { ...dayRecords, [today]: { ...day, mealReviews } });
+    return persist(profile, entries, { ...dayRecords, [voiceDate]: { ...day, mealReviews } });
   };
 
   const removeEntry = async (id, choice) => {
@@ -221,17 +244,29 @@ export default function App({emailNotice=""}) {
 
   const saveProfile = nextProfile => persist(profileForStorage(nextProfile), entries);
 
-  const openRecipeDetails = (recipeOrEntry, returnTab = "today") => {
+  const openRecipeDetails = (recipeOrEntry, returnTab = "today", returnState = {}) => {
     const recipeId = recipeOrEntry.recipeId || recipeOrEntry.id;
     if (!recipeId) return;
-    if (fluidForm.current?.canLeave() === false) return;
+    if (!editors.canLeave()) return;
     section.cancel();
-    setDetailView({
+    const detail = {
       recipeId,
       entryId: recipeOrEntry.recipeId ? recipeOrEntry.id : null,
       servings: recipeOrEntry.servings || 1,
       returnTab,
-    });
+    };
+    // History carries only an opaque key. Searches, portions and private
+    // recipe IDs are kept in memory for this account and cleared on reset.
+    const visit = crypto.randomUUID();
+    const visits = recipeVisits.current;
+    if (visits.size >= 30) visits.delete(visits.keys().next().value);
+    const origin = { ...returnState, tab: returnTab, recipeId, entryId: detail.entryId,
+      date: recipeOrEntry.date, scrollY: window.scrollY, accountId: careSession?.account?.id };
+    visits.set(visit, { detail, origin });
+    recipeReturn.current = origin;
+    window.history.replaceState({ ...window.history.state, recipeOrigin: visit }, '');
+    window.history.pushState({ recipeView: visit }, '');
+    setDetailView(detail);
     setActiveTab("recipe-detail");
   };
 
@@ -250,12 +285,12 @@ export default function App({emailNotice=""}) {
     return enterWorkspace(page);
   };
   const enterWorkspace = (page) => {
-    if (fluidForm.current?.canLeave() === false) return false;
+    if (fluidForm.current?.canLeave() === false || (importOpen && !editors.canLeave())) return false;
     section.cancel();
     returnClickGuard.reset();
     closingWorkspace.current = false;
     openWorkspacePage(page, careSession?.account?.id);
-    setProfileOpen(false); setVoiceOpen(false); setCareOpen(false);
+    setProfileOpen(false); setVoiceDate(null); setCareOpen(false); setImportOpen(false);
     setFoodReviewOpen(page === 'food-submissions');
     if (page !== 'food-submissions') setActiveTab(page);
     window.scrollTo(0, 0);
@@ -264,6 +299,7 @@ export default function App({emailNotice=""}) {
   const returnLabel = `Back to ${{ today: 'Today', recipes: 'Recipes', history: 'History', connection: 'My dietitian', rd: 'dietitian workspace' }[returnPage]}`;
   const closeWorkspace = (event) => {
     if (closingWorkspace.current) return;
+    if (!hasWorkspaceReturn(careSession?.account?.id) && !editors.canLeave()) return;
     returnClickGuard.arm(event);
     closingWorkspace.current = true;
     if (hasWorkspaceReturn(careSession?.account?.id)) window.history.back();
@@ -276,46 +312,62 @@ export default function App({emailNotice=""}) {
     }
   };
   const openProfile = () => section.open(ProfileDrawer, () => setProfileOpen(true));
-  const navigateTo = (requested) => {
+  const navigateTo = (requested, afterSave = false) => {
+    if (!afterSave && !foodReviewOpen && activeTab === 'recipe-detail' && requested === detailView?.returnTab
+        && recipeVisits.current.has(window.history.state?.recipeView)) {
+      if (returningRecipe.current) return;
+      returningRecipe.current = true;
+      window.history.back();
+      return;
+    }
     const view = { today: TodayView, history: HistoryView, recipes: RecipeLibrary }[requested];
-    if (view && requested !== activeTab) return section.open(view, () => enterTab(requested));
-    enterTab(requested);
+    if (view && requested !== activeTab) return section.open(view, () => enterTab(requested, afterSave));
+    enterTab(requested, afterSave);
   };
-  const enterTab = (requested) => {
+  const enterTab = (requested, afterSave) => {
     section.cancel();
     returnClickGuard.reset();
     if (requested === 'connection' && profile.accountRole !== 'dietitian') return openWorkspace('connection');
     const tab = defaultAccountPage(profile, requested);
-    if (tab !== activeTab && fluidForm.current?.canLeave() === false) return false;
+    if (!afterSave && (tab !== activeTab || importOpen || editingEntry || voiceOpen) && !editors.canLeave()) return false;
+    if (activeTab === 'recipe-detail' && tab === detailView?.returnTab) window.history.replaceState(null, '');
     if (tab === 'rd') window.history.pushState(null, '', window.location.pathname + window.location.search + '#rd/patients');
     else writePatientPage(tab);
     setActiveTab(tab); setFoodReviewOpen(false); closingWorkspace.current = false;
-    if (tab !== activeTab) setVoiceOpen(false);
+    if (tab !== activeTab) setVoiceDate(null);
     setCareOpen(false); setImportOpen(false); setEditingEntry(null);
     window.scrollTo(0, 0);
     if (tab !== "recipe-detail") setDetailView(null);
   };
 
-  useEffect(() => {
-    const restorePage = () => {
-      section.cancel();
-      closingWorkspace.current = false;
-      const isFoodReview = window.location.hash === '#food-submissions';
-      setFoodReviewOpen(Boolean(careSession && isFoodReview));
-      setProfileOpen(false); setCustomDialog(false); setMealDialog({open:false}); setDietitianDemoOpen(false);
-      const page = window.location.hash.startsWith('#care-invite/') && captureCareInvitation()
-        ? 'connection' : patientPageFromHash(window.location.hash);
-      const target = defaultAccountPage(profile, page);
-      setActiveTab(target);
-      if (careSession && !isFoodReview && target !== 'rd') writePatientPage(target, window, true);
-      setDetailView(null); setVoiceOpen(false); setCareOpen(false); setImportOpen(false); setEditingEntry(null);
-      window.scrollTo(0, 0);
-    };
-    window.addEventListener('popstate', restorePage);
-    window.addEventListener('hashchange', restorePage);
-    return () => { window.removeEventListener('popstate', restorePage); window.removeEventListener('hashchange', restorePage); };
-  }, [profile.accountRole, careSession]);
-  useEffect(() => { if (activeTab !== 'today') setVoiceOpen(false); }, [activeTab]);
+  const route = [careSession?.account?.id, activeTab, foodReviewOpen, authPage].join('/');
+  usePageReturn(route, () => {
+    returningRecipe.current = false;
+    if (editors.canLeave()) return true;
+    closingWorkspace.current = false;
+    returnClickGuard.reset();
+    return false;
+  }, () => {
+    section.cancel();
+    closingWorkspace.current = false;
+    const isFoodReview = window.location.hash === '#food-submissions';
+    setFoodReviewOpen(Boolean(careSession && isFoodReview));
+    setProfileOpen(false); setCustomDialog(false); setMealDialog({ open: false }); setDietitianDemoOpen(false);
+    setUsdaDialog(false); setRemoval(null);
+    const page = window.location.hash.startsWith('#care-invite/') && captureCareInvitation()
+      ? 'connection' : patientPageFromHash(window.location.hash);
+    const target = defaultAccountPage(profile, page);
+    const { recipeView, recipeOrigin } = window.history.state || {};
+    const visit = recipeVisits.current.get(recipeView || recipeOrigin);
+    const validVisit = !isFoodReview && visit?.detail.returnTab === target;
+    const detail = validVisit && recipeView ? visit.detail : null;
+    recipeReturn.current = validVisit ? visit.origin : null;
+    setActiveTab(detail ? 'recipe-detail' : target);
+    if (careSession && !isFoodReview && target !== 'rd') writePatientPage(target, window, true);
+    setDetailView(detail); setVoiceDate(null); setCareOpen(false); setImportOpen(false); setEditingEntry(null);
+    window.scrollTo({ top: validVisit && !detail ? visit.origin.scrollY : 0, behavior: 'instant' });
+  });
+  useEffect(() => { if (activeTab !== 'today') setVoiceDate(null); }, [activeTab]);
 
   const isTabActive = (tab) => activeTab === tab
     || (activeTab === "recipe-detail" && detailView?.returnTab === tab);
@@ -337,7 +389,7 @@ export default function App({emailNotice=""}) {
     } finally { if(isCurrent())setOnboardingBusy(false); }
   }
   return (
-    <>
+    <EditorContext value={editors}>
     {localPreview && <div className="local-preview-bar"><span><strong>Local preview</strong> · sample data on this device</span><nav aria-label="Preview controls"><a href="/?preview=local">Patient</a><a href="/?preview=local&as=dietitian">Dietitian</a><a href="/?preview=local&as=dietitian&demo=1">RD demo</a><button onClick={() => { const id = previewKind === 'dietitian' ? '10000000-0000-4000-8000-000000000002' : '10000000-0000-4000-8000-000000000001'; localStorage.removeItem('nepholio-local-preview-v1:' + id); window.location.reload(); }}>Restart this preview</button></nav></div>}
     {verifyingSession && <main role="status" className="cloud-record-loading">Checking your account…</main>}
     <div inert={verifyingSession} style={verifyingSession ? { display: 'none' } : undefined} onClickCapture={returnClickGuard.capture} className={onboarding ? 'onboarding-root' : careSession ? !cloudReady ? 'cloud-loading-shell' : activeTab === "rd" ? "rd-shell" : "app-shell" : "auth-shell"}>
@@ -359,6 +411,10 @@ export default function App({emailNotice=""}) {
         <Logo />
         {cloudLoadError ? <div className="cloud-record-error" role="alert"><h1>We couldn’t open your record.</h1><p>{cloudLoadError}</p><button className="primary-button" type="button" onClick={()=>connectSession(careSession, true)}>Retry connection</button></div> : <div className="cloud-record-progress" role="status" aria-label="Loading your workspace"><span className="cloud-record-spinner" aria-hidden="true" /><p>Opening your workspace…</p></div>}
       </main>}
+      {careSession && cloudReady && incoming && !editingEntry && <p role="status" className="action-notice journal-changed">
+        {incoming.failed ? 'Another tab saved changes. Reconnect to review them.' : 'Another tab saved changes. Your open draft is still here. Close it before loading the saved changes.'}
+        <button type="button" onClick={readIncoming}>Check saved changes</button>
+      </p>}
       {careSession && cloudReady && pendingCloud && <UnsyncedDraft localPreview={localPreview} drafts={drafts} error={storageError} recovering={recovering} onRetry={retryPending} />}
       {onboarding && <Onboarding profile={profile} onDraft={saveOnboarding} onComplete={saveOnboarding} busy={onboardingBusy} error={storageError} />}
       {localPreview && careSession && cloudReady && !onboarding && profile.accountRole === 'dietitian' && !foodReviewOpen && (
@@ -390,9 +446,17 @@ export default function App({emailNotice=""}) {
       {storageError && !pendingCloud && !mealDialog.open && !customDialog && !profileOpen && <p className="storage-alert" role="alert">{storageError}</p>}
       {careInvites>0&&activeTab!=='connection'&&!careOpen&&<div className="care-invite-banner"><strong>{careInvites} care invitation{careInvites===1?'':'s'}</strong><span>Review who would like to connect with you.</span><button onClick={()=>{openWorkspace('connection');}}>Review invitation</button></div>}
       {actionNotice && <p className="action-notice" role="status">{actionNotice}<button onClick={() => setActionNotice('')} aria-label="Dismiss message">Dismiss</button></p>}
-      {importOpen && <RecipeImport localPreview={localPreview} separateLibrary={careSession?.client.separateLibrary} onClose={()=>setImportOpen(false)} onImport={async({recipe,details})=>{const nextRecipes=[...customRecipes,recipe],nextDetails={...customRecipeDetails,[recipe.id]:details};if(!await persist(profile,entries,dayRecords,{customRecipes:nextRecipes,customRecipeDetails:nextDetails}))return false;navigateTo('recipes');return true;}} />}
+      {importOpen && <RecipeImport localPreview={localPreview} separateLibrary={careSession?.client.separateLibrary} onClose={()=>setImportOpen(false)} onImport={async({recipe,details})=>{const nextRecipes=[...customRecipes,recipe],nextDetails={...customRecipeDetails,[recipe.id]:details};if(!await persist(profile,entries,dayRecords,{customRecipes:nextRecipes,customRecipeDetails:nextDetails}))return false;navigateTo('recipes', true);return true;}} />}
 
-      {activeTab === "today" && voiceOpen && <VoiceLogDrawer onClose={() => setVoiceOpen(false)}><VoiceAssistant usualEntries={usualEntries} fullScreen autoStart profile={profile} recipeDetails={recipeDetails} onSaveMeal={saveVoiceMeal} logOnly key={`${careSession?.account?.id || "local"}-${today}`} entries={entries} date={today} mealReviews={dayRecords[today]?.mealReviews || {}} onReviewMeal={reviewMeal} onSignIn={()=>{openWorkspace('connection');}} accessToken={careSession?.accessToken} recipes={recipes} recipe={detailView?recipesById[detailView.recipeId]:null} details={detailView?recipeDetails[detailView.recipeId]:null} onAddFood={payload=>payload.recipeId?addRecipes([payload]):addCustomFood(payload)} /></VoiceLogDrawer>}
+      {activeTab === "today" && voiceOpen && <VoiceLogDrawer previousDate={voiceDate !== today ? voiceDate : null}
+        onClose={() => { if (voiceGuard.current?.canClose() !== false) setVoiceDate(null); }}>
+        <VoiceAssistant closeGuard={voiceGuard} usualEntries={usualEntries} fullScreen autoStart profile={profile}
+          recipeDetails={recipeDetails} onSaveMeal={saveVoiceMeal} logOnly key={careSession?.account?.id || 'local'}
+          entries={entries} date={voiceDate} mealReviews={dayRecords[voiceDate]?.mealReviews || {}} onReviewMeal={reviewMeal}
+          onSignIn={() => openWorkspace('connection')} accessToken={careSession?.accessToken} recipes={recipes}
+          recipe={detailView ? recipesById[detailView.recipeId] : null} details={detailView ? recipeDetails[detailView.recipeId] : null}
+          onAddFood={payload => addRecipes([{ ...payload, date: voiceDate }])} />
+      </VoiceLogDrawer>}
       {activeTab === "today" && <TodayView
         fluidForm={fluidForm}
         recipeImages={catalog.images}
@@ -410,19 +474,19 @@ export default function App({emailNotice=""}) {
         onOpenMeal={openMealDialog}
         onOpenCustom={() => setCustomDialog(true)}
         onOpenProfile={openProfile}
-        onOpenRecipe={(entry) => openRecipeDetails(entry, "today")}
+        returnState={source}
+        onOpenRecipe={(entry, origin) => openRecipeDetails(entry, "today", origin)}
         onEdit={setEditingEntry}
-        onVoice={() => setVoiceOpen(true)}
+        onVoice={() => setVoiceDate(today)}
         onUsda={() => setUsdaDialog(true)}
         onRemove={removeEntry}
         onReorder={reorderMealEntry}
       />}
-      {activeTab === "recipes" && catalog.loaded && <RecipeLibrary onLoadBack={() => navigateTo('today')} key={careSession?.account?.id || "local"} accessToken={careSession?.accessToken} onImport={() => setImportOpen(true)} recipes={recipes} details={recipeDetails} onChoose={(recipe) => openMealDialog(recipe.id)} returnState={recipeLibraryReturn.current?.accountId === careSession?.account?.id ? recipeLibraryReturn.current : null} onOpenRecipe={(recipe, libraryState) => {
-        recipeLibraryReturn.current = { ...libraryState, accountId: careSession.account.id };
-        openRecipeDetails(recipe, "recipes");
-      }} />}
+      {activeTab === "recipes" && catalog.loaded && <RecipeLibrary onLoadBack={() => navigateTo('today')} key={careSession?.account?.id || "local"} accessToken={careSession?.accessToken} onImport={() => setImportOpen(true)} recipes={recipes} details={recipeDetails} onChoose={(recipe) => openMealDialog(recipe.id)} returnState={source}
+        onOpenRecipe={(recipe, options) => openRecipeDetails(recipe, "recipes", options)} />}
       {localPreview && activeTab === 'connection' && <main className="preview-account"><h1>My dietitian</h1><p>This local preview saves only on this device. No account is connected and no invitations are sent.</p><button type="button" className="secondary-button" onClick={closeWorkspace}>{returnLabel}</button></main>}
-      {activeTab === "history" && <HistoryView fluidForm={fluidForm} onLoadBack={() => navigateTo('today')} needsMonth={needsMonth} loadMonth={date => withDates([date], () => true)} onToggleComplete={toggleComplete} onSaveFluids={saveFluids} onEdit={setEditingEntry} entries={entries} recipesById={recipesById} profile={profile} dayRecords={dayRecords} />}
+      {activeTab === "history" && <HistoryView fluidForm={fluidForm} returnState={source}
+        onOpenRecipe={entry => openRecipeDetails(entry, 'history')} onLoadBack={() => navigateTo('today')} needsMonth={needsMonth} loadMonth={date => withDates([date], () => true)} onToggleComplete={toggleComplete} onSaveFluids={saveFluids} onEdit={setEditingEntry} entries={entries} recipesById={recipesById} profile={profile} dayRecords={dayRecords} />}
 
       {activeTab === "recipe-detail" && detailView && catalog.loaded && (
         <Suspense fallback={<p role="status">Loading recipe…</p>}>
@@ -438,7 +502,7 @@ export default function App({emailNotice=""}) {
             if (!entry) throw Error('This food record is no longer available.');
             const updated = { ...entry, ...item, source: 'custom', timeSource: 'user-recorded', editedAt: recordedAt };
             if (!await saveEditedEntry(updated)) return false;
-            navigateTo('today');
+            navigateTo('today', true);
             return true;
           }}
           backLabel={detailReturnLabels[detailView.returnTab] || detailReturnLabels.today}
@@ -451,7 +515,7 @@ export default function App({emailNotice=""}) {
 
       <Suspense fallback={<p role="status">Loading food editor…</p>}>
       {removal && <RemoveLinkedDrinkDialog drink={removal.drink} onClose={() => setRemoval(null)} onChoose={choice => removeEntry(removal.id, choice)} />}
-      {editingEntry && <EditFoodModal key={editingEntry.id} recipeDetails={recipeDetails} entry={editingEntry} recipesById={recipesById} onSave={saveEditedEntry} onClose={() => setEditingEntry(null)} />}
+      {editingEntry && <EditFoodModal incoming={incoming} onCheck={readIncoming} key={editingEntry.id} recipeDetails={recipeDetails} entry={editingEntry} recipesById={recipesById} onSave={saveEditedEntry} onClose={() => setEditingEntry(null)} />}
       {mealDialog.open && catalog.loaded && <AddMealModal recipeDetails={recipeDetails} recipes={recipes} initialRecipeId={mealDialog.recipeId} initialMeal={mealDialog.initialMeal} saveError={storageError} onClose={() => setMealDialog({ open: false, recipeId: null, initialMeal: null })} onAdd={addRecipes} />}
       </Suspense>
       {customDialog && <CustomFoodModal client={careSession?.client} navigation={section.message}
@@ -469,6 +533,6 @@ export default function App({emailNotice=""}) {
       </Fragment>
       </Suspense>
     </div>
-    </>
+    </EditorContext>
   );
 }

@@ -1,3 +1,4 @@
+import { useEditorGuard } from '../hooks/useEditorGuard';
 import BarcodeLookup from './BarcodeLookup';
 import { NUTRIENTS } from '../utils/nutrientCatalog.js';
 import { normalizeFoodSubmission } from '../utils/foodSubmission.js';
@@ -25,10 +26,11 @@ export default function CustomFoodModal({ navigation, open, saveError, onClose, 
   const [validationError, setValidationError] = useState("");
   const [submissionError, setSubmissionError] = useState("");
   const [pending, setPending] = useState(false);
+  const guard = useEditorGuard({ busy: pending, message: 'Discard this food label?' });
   const submittingRef = useRef(false);
   const requestClose = useCallback(() => {
-    if (!submittingRef.current) onClose();
-  }, [onClose]);
+    if (!submittingRef.current && guard.canClose()) onClose();
+  }, [onClose, guard]);
   const dialogRef = useDialogFocus(open, requestClose);
 
   if (!open) return null;
@@ -91,7 +93,7 @@ export default function CustomFoodModal({ navigation, open, saveError, onClose, 
 
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={requestClose}>
-      <form ref={dialogRef} className="custom-food-modal" role="dialog" aria-modal="true" aria-labelledby="outside-food-title" tabIndex="-1" aria-busy={pending} onMouseDown={(event) => event.stopPropagation()} onSubmit={submit}>
+      <form onChangeCapture={guard.markChanged} ref={dialogRef} className="custom-food-modal" role="dialog" aria-modal="true" aria-labelledby="outside-food-title" tabIndex="-1" aria-busy={pending} onMouseDown={(event) => event.stopPropagation()} onSubmit={submit}>
         <header className="modal-header"><div><h2 id="outside-food-title">Log food outside the cookbook</h2><p>Use the package label when it exists; otherwise record a transparent conservative estimate.</p></div><button type="button" className="icon-button" disabled={pending} onClick={requestClose} aria-label="Close"><X /></button></header>
         {navigation}
         <div className="mode-switch"><button type="button" disabled={pending} className={mode === "packaged" ? "selected" : ""} onClick={() => setMode("packaged")}><Package size={20} /><span><strong>Packaged food</strong><small>Copy the Nutrition Facts label</small></span></button><button type="button" disabled={pending} className={mode === "unpackaged" ? "selected" : ""} onClick={() => setMode("unpackaged")}><Scale size={20} /><span><strong>Unpackaged food</strong><small>Estimate with a safety margin</small></span></button></div>
@@ -106,7 +108,7 @@ export default function CustomFoodModal({ navigation, open, saveError, onClose, 
         <div className="custom-nutrients"><h3>{mode === "packaged" ? "Per labeled serving" : "Best estimate for one serving"}</h3><div className="nutrient-inputs">{NUTRIENTS.map(n=>[n.key,n.label,n.unit,mode !== 'packaged' && ['calories','protein','sodium'].includes(n.key)]).map(([key, label, unit, required]) => <label key={key}><span>{label}{required ? " *" : " (optional)"}</span><div className="inline-unit"><input required={required} disabled={pending} type="number" min="0" step="any" value={values[key] ?? ''} onChange={(event) => updateValue(key, event.target.value)} /><span>{unit}</span></div></label>)}</div></div>
         {mode === "unpackaged" && <section className="uncertainty-box"><div><label htmlFor="margin"><strong>User-set estimate range</strong></label><p>Your original values remain the recorded estimate. This range is a planning assumption, not a measured error bound or clinical standard.</p></div><select id="margin" disabled={pending} value={margin} onChange={(event) => setMargin(event.target.value)}><option value="10">±10%</option><option value="25">±25%</option><option value="40">±40%</option><option value="50">±50%</option></select><div className="adjusted-values"><span>Sodium per serving <strong>{formatAmount(values.sodium === "" ? null : values.sodium * (1 - Number(margin) / 100), 1)}–{formatAmount(values.sodium === "" ? null : values.sodium * (1 + Number(margin) / 100), 1)} mg</strong></span><span>Protein per serving <strong>{formatAmount(values.protein === "" ? null : values.protein * (1 - Number(margin) / 100), 1)}–{formatAmount(values.protein === "" ? null : values.protein * (1 + Number(margin) / 100), 1)} g</strong></span></div></section>}
         {mode === "packaged" && <p className="ocr-note"><Info size={17} /> Personal label values are not reviewed. Leave unlisted nutrients blank; zero means the label explicitly reports zero.</p>}
-        {onOpenLibrary && <button type="button" className="secondary-button" disabled={pending} onClick={()=>onOpenLibrary({barcode})}>Find or submit a food for review</button>}
+        {onOpenLibrary && <button type="button" className="secondary-button" disabled={pending} onClick={() => { if (guard.canClose()) onOpenLibrary({ barcode }); }}>Find or submit a food for review</button>}
         <footer className="drawer-actions">
           {(validationError || submissionError || saveError) && <p className="storage-alert" role="alert">{validationError || submissionError || saveError}</p>}
           <button className="primary-button" type="submit" disabled={pending}>{pending ? "Saving…" : "Add to food history"}</button><button className="secondary-button" type="button" disabled={pending} onClick={requestClose}>Cancel</button>

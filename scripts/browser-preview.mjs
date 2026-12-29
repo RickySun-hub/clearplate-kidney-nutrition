@@ -44,20 +44,27 @@ try {
     }
     await page.goBack();
     await page.getByRole('heading',{name:/Recipes for you/}).waitFor();
+    // The home screen keeps its first failure hidden. Wait for the sign-in
+    // retry to finish before asserting the final, unconfigured state.
+    const unavailable = page.locator('.care-status').filter({hasText:/Cloud connection is unavailable.*not configured/});
+    await unavailable.waitFor({state:'attached'});
+    const retry = page.waitForResponse(url + '/api/care-config');
     await page.locator('.public-account').getByText('Sign in').click();
-    await page.locator('.care-status').filter({hasText:/Cloud connection is unavailable/}).waitFor();
+    await retry;
+    await unavailable.waitFor();
     assert.equal(await page.locator('input[type=email]').count(),0);
+    await button(page,'Retry connection').waitFor();
     await page.goBack();
     await page.getByRole('heading',{name:/Recipes for you/}).waitFor();
     assert.ok(api.every(p => p === '/api/care-config'));
     console.log('PASS preview unavailable in production, public navigation and back');
   } else {
-    await context.addInitScript(key => {
-      if (localStorage.getItem(key)) return;
+    await context.addInitScript(({ origin, key }) => {
+      if (location.origin !== origin || localStorage.getItem(key)) return;
       const profile = {name:'Offline patient',accountRole:'patient',onboarding:{completedAt:new Date().toISOString()},
         allergiesStatus:'none',intolerancesStatus:'none',proteinMinG:12,proteinMaxG:60,sodiumTargetMg:2000};
       localStorage.setItem(key,JSON.stringify({record:{profile,entries:[],dayRecords:{}},updated_at:'2026-05-21T10:00:00.000Z'}));
-    }, patientKey);
+    }, { origin: url, key: patientKey });
     await page.goto(url + '/?preview=local');
     await page.locator('.record-entry').waitFor();
     await button(page,'150 mL').click();
@@ -67,7 +74,7 @@ try {
     await page.reload();
     await page.locator('.record-entry').waitFor();
     await button(page,'Recipes').click();
-    await button(page,'Import a recipe').click();
+    await button(page,'Import recipe').click();
     await page.getByText('This preview stores recipes on this device.').waitFor();
     await page.goto(url + '/?preview=local&as=dietitian');
     await page.getByText('Local sample patient',{exact:true}).first().waitFor();

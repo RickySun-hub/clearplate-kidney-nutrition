@@ -52,6 +52,7 @@ async function pageFor(user,path,width){
     await tx.exec("set local role authenticated;set local request.jwt.claims = '"+JSON.stringify({sub:user.id})+"'");
     const rows=async(sql,args)=> (await tx.query(sql,args)).rows;
     const rpc=path.split('/').at(-1);
+    if(rpc==='food_review_page')return (await rows('select public.food_review_page($1::jsonb) as value',[JSON.stringify(body.payload)]))[0].value;
     if(['rd_access_action','care_invitation_action','food_review_action','journal_action'].includes(rpc))return (await rows('select public.'+rpc+'($1,$2) as value',[body.action,JSON.stringify(body.payload)]))[0].value;
     if(rpc==='care_grants'){
      if(method==='DELETE')return rows('delete from care_grants where owner_id=$1 and reader_id=$2',[param('owner_id'),param('reader_id')]);

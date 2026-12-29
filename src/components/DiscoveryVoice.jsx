@@ -7,7 +7,7 @@ import useDialogFocus from '../hooks/useDialogFocus';
 export default function DiscoveryVoice({ kind, onApply, accessToken }) {
   const [open, setOpen] = useState(false);
   const title = kind === 'recipes' ? 'Tell us what you’d like to eat' : 'Plan meals with your voice';
-  return <><button className="discovery-voice-trigger" onClick={() => setOpen(true)}><Mic size={18} />{title}</button>{open && <DiscoveryDialog accessToken={accessToken} kind={kind} title={title} onClose={() => setOpen(false)} onApply={onApply} />}</>;
+  return <><button className="discovery-voice-trigger" onClick={() => setOpen(true)}><Mic size={18} />{kind === 'recipes' ? 'Voice search' : title}</button>{open && <DiscoveryDialog accessToken={accessToken} kind={kind} title={title} onClose={() => setOpen(false)} onApply={onApply} />}</>;
 }
 
 function DiscoveryDialog({ kind, title, onClose, onApply, accessToken }) {

@@ -62,3 +62,7 @@
   .food-review-workspace { margin: 0 auto; border: none; border-radius: 0; }
   .food-review-workspace .primary-button { width: 100%; }
 }
+
+.food-queue-actions { display:flex; gap:8px; flex-wrap:wrap; margin-block:12px; }
+.food-queue-actions button { min-height:44px; border:1px solid var(--border); padding:8px 12px; border-radius:8px; }
+.food-queue-actions button[aria-pressed=true] { color:white; background:#355f53; }

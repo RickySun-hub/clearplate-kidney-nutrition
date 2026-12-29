@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useRecipeReturn } from '../hooks/useRecipeReturn';
+import { useMemo, useState } from 'react';
 import { Mic, CalendarDays, ChevronRight, CircleUserRound, Plus, Scale, Target } from 'lucide-react';
 import FluidTracker from './FluidTracker';
 import NutrientProgress from './NutrientProgress';
@@ -9,13 +10,17 @@ import { isDayComplete } from '../utils/recording';
 import { mealTotalBounds, nutrientCoverage, formatNutrientCoverage, formatAmount } from '../utils/nutrition';
 
 export default function TodayView({
-  fluidForm, today, dayRecords, allEntries, profile, recipes, recipeDetails, recipesById, recipeImages, cookbookReady,
+  returnState, fluidForm, today, dayRecords, allEntries, profile, recipes, recipeDetails, recipesById, recipeImages, cookbookReady,
   onSaveFluids, onHistory, onToggleComplete, onOpenMeal, onOpenCustom, onOpenProfile,
   onOpenRecipe, onRemove, onReorder, onEdit, onVoice, onUsda,
 }) {
+  const trigger = useRecipeReturn(returnState);
   const entries = useMemo(() => allEntries.filter(entry => entry.date === today), [allEntries, today]);
   const complete = useMemo(() => isDayComplete(dayRecords, entries, today), [dayRecords, entries, today]);
-  const fluidRecords = dayRecords[today]?.fluids || [];
+  const [editingDate, setEditingDate] = useState(null);
+  const fluidDate = editingDate || today;
+  const fluidRecords = dayRecords[fluidDate]?.fluids || [];
+  const fluidEntries = fluidDate === today ? entries : allEntries.filter(entry => entry.date === fluidDate);
   const totals = useMemo(() => mealTotalBounds(entries, recipesById), [entries, recipesById]);
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -41,10 +46,11 @@ export default function TodayView({
           {NUTRIENTS.filter(n=>preferences.trackedNutrients.includes(n.key)&&!['sodium','protein'].includes(n.key)).map(n=>{const info=coverage[n.key];const target=preferences.nutrientTargets[n.key];return <section className="additional-nutrient" key={n.key}><strong>{n.label}</strong><span>{formatNutrientCoverage(info,n.unit,2)}</span><small>{entries.length&&!info.complete?info.knownCount ? `Known subtotal ${formatAmount(info.knownSubtotal,2)} ${n.unit} · ${info.knownCount}/${info.itemCount} items have data` : 'No nutrient data for recorded foods':'Recorded foods only'}{target && ` · Saved target: ${target.min ?? '—'}–${target.max ?? '—'} ${n.unit}/day`}</small></section>;})}
           {!preferences.trackedNutrients.length && <p>No nutrients selected. <button type="button" className="text-button" onClick={onOpenProfile}>Choose nutrients in your profile</button></p>}
         </section>
-        <FluidTracker ref={fluidForm} key={'fluids-' + today} date={today} records={fluidRecords} entries={entries} targetMl={profile.fluidTargetMl} onSave={onSaveFluids} />
-        <TodayMeals recipeDetails={recipeDetails} recipeImages={recipeImages} entries={entries} recipesById={recipesById} onAddMeal={cookbookReady ? meal => onOpenMeal(null, meal) : null} onOpenRecipe={onOpenRecipe} onRemove={onRemove} onReorder={onReorder} onEdit={onEdit} />
+        {fluidDate !== today && <p className="action-notice" role="status">A new day has started. Save this drink for {fluidDate} or cancel to start a new drink for today.</p>}
+        <FluidTracker ref={fluidForm} key={'fluids-' + fluidDate} date={fluidDate} onEditDate={setEditingDate} records={fluidRecords} entries={fluidEntries} targetMl={profile.fluidTargetMl} onSave={onSaveFluids} />
+        <TodayMeals returnEntry={returnState?.entryId} trigger={trigger} recipeDetails={recipeDetails} recipeImages={recipeImages} entries={entries} recipesById={recipesById} onAddMeal={cookbookReady ? meal => onOpenMeal(null, meal) : null} onOpenRecipe={onOpenRecipe} onRemove={onRemove} onReorder={onReorder} onEdit={onEdit} />
         <section className="record-completeness"><div><strong>{complete ? 'Day confirmed' : 'Still recording your day?'}</strong><p>{complete ? 'You confirmed all food and drinks. You can reopen this day to make changes.' : 'Include snacks, drinks and sauces before confirming.'}</p></div><button className="secondary-button" disabled={!entries.length} onClick={() => onToggleComplete(today)}>{complete ? 'Reopen today' : "I’ve logged everything"}</button></section>
-        {cookbookReady && <MealIdeas recipeImages={recipeImages} key={'ideas-' + today} coverage={coverage} upper={totals.upper} recipes={recipes} recipeDetails={recipeDetails} profile={profile} onOpenRecipe={onOpenRecipe} onRecord={recipe => onOpenMeal(recipe.id)} />}
+        {cookbookReady && <MealIdeas returnIdea={returnState?.entryId ? null : returnState} trigger={trigger} recipeImages={recipeImages} key={'ideas-' + today} coverage={coverage} upper={totals.upper} recipes={recipes} recipeDetails={recipeDetails} profile={profile} onOpenRecipe={onOpenRecipe} onRecord={recipe => onOpenMeal(recipe.id)} />}
         {totals.estimatedCount > 0 && <p className="estimate-note">Includes estimated food matches. Actual preparation and portions may differ. Unknown nutrients are not counted as zero.{entries.some(entry=>entry.customFood?.method==='unpackaged') && <> User-set ranges: sodium {formatAmount(totals.lower.sodium, 2)}–{formatAmount(totals.upper.sodium, 2)} mg; protein {formatAmount(totals.lower.protein, 2)}–{formatAmount(totals.upper.protein, 2)} g. These are planning assumptions, not measured confidence intervals.</>}</p>}
 
       </section>

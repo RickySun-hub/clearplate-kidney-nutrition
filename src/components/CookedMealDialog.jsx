@@ -1,3 +1,4 @@
+import { useEditorGuard } from '../hooks/useEditorGuard';
 import { useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import useDialogFocus from '../hooks/useDialogFocus';
@@ -25,7 +26,9 @@ export default function CookedMealDialog({ recipe, details, entry, batchServings
   const [pending, setPending] = useState(false);
   const lock = useRef(false);
   const recordedAt = useRef(null);
-  const dialog = useDialogFocus(true, () => { if (!lock.current) onClose(); });
+  const guard = useEditorGuard({ busy: pending, message: 'Discard this serving and meal draft?' });
+  const close = () => { if (!lock.current && guard.canClose()) onClose(); };
+  const dialog = useDialogFocus(true, close);
 
   const eatenServings = Number(eaten);
   const teaspoons = Number(salt);
@@ -59,8 +62,8 @@ export default function CookedMealDialog({ recipe, details, entry, batchServings
     }
   }
 
-  return <div className="modal-backdrop"><form ref={dialog} className="meal-modal recording-modal cooked-meal-modal" role="dialog" aria-modal="true" aria-labelledby="cooked-title" tabIndex={-1} onSubmit={save}>
-    <header className="modal-header"><div><h2 id="cooked-title">{entry ? 'Update this food record' : 'Record what I ate'}</h2><p>{recipe.name}</p></div><button type="button" className="icon-button" aria-label="Close food recorder" disabled={pending} onClick={onClose}><X /></button></header>
+  return <div className="modal-backdrop"><form onChangeCapture={guard.markChanged} ref={dialog} className="meal-modal recording-modal cooked-meal-modal" role="dialog" aria-modal="true" aria-labelledby="cooked-title" tabIndex={-1} onSubmit={save}>
+    <header className="modal-header"><div><h2 id="cooked-title">{entry ? 'Update this food record' : 'Record what I ate'}</h2><p>{recipe.name}</p></div><button type="button" className="icon-button" aria-label="Close food recorder" disabled={pending} onClick={close}><X /></button></header>
     <div className="recording-body">
       <fieldset className="meal-moment"><legend>Your portion</legend>
         <p className="field-note">You prepared {formatAmount(batchServings, 2)} servings. {details.servingSize && `One serving is ${details.servingSize}.`}</p>
@@ -75,7 +78,7 @@ export default function CookedMealDialog({ recipe, details, entry, batchServings
       <MealMomentFields value={moment} onChange={setMoment} disabled={pending} />
     </div>
     <footer className="meal-modal-footer">{(error || prepared.error || saveError) && <p role="alert" className="storage-alert">{error || prepared.error || saveError}</p>}
-      <div className="modal-actions"><button type="button" className="secondary-button" disabled={pending} onClick={onClose}>Cancel</button><button className="primary-button" type="submit" disabled={pending || !prepared.food}>{pending ? 'Saving…' : entry ? 'Save changes' : 'Save food record'}</button></div>
+      <div className="modal-actions"><button type="button" className="secondary-button" disabled={pending} onClick={close}>Cancel</button><button className="primary-button" type="submit" disabled={pending || !prepared.food}>{pending ? 'Saving…' : entry ? 'Save changes' : 'Save food record'}</button></div>
     </footer>
   </form></div>;
 }

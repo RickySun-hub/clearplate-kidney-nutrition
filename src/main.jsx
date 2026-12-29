@@ -15,3 +15,4 @@ createRoot(document.getElementById("root")).render(
 
 import "./dashboard.css";
 import "./nepholio-refresh.css";
+import "./navigation.css";

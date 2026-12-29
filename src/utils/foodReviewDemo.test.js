@@ -114,3 +114,31 @@ test('the preview enforces the same barcode checksum and independent reviewer ru
   const own = await reviewer.foodReview('submit', { food: food() });
   await assert.rejects(reviewer.foodReview('approve', { ...own, food: food(), reason: 'Own' }), /independent/);
 });
+
+test('reviewers can resubmit their own food and paginate all assigned items separately', async () => {
+  const store = createFoodReviewDemoStore();
+  const reviewer = createFoodReviewDemo({ store, reviewer: true });
+  const peer = createFoodReviewDemo({ store, reviewer: true, accountId: 'synthetic-other-rd' });
+  const own = await reviewer.foodReview('submit', { food: food() });
+  await peer.foodReview('needs-info', { ...own, reason: 'Update label' });
+  for (let i = 0; i < 6; i++) {
+    const author = createFoodReviewDemo({ store, accountId: 'synthetic-author-' + i });
+    for (let j = 0; j < 17; j++) await author.foodReview('submit', { food: food() });
+    await assert.rejects(() => author.foodReview('page', { queue: 'pending' }), /Invalid queue/);
+  }
+  const first = await reviewer.foodReview('page');
+  assert.equal(first.queue, 'reply');
+  assert.equal(first.rows[0].id, own.id);
+  assert.equal(first.counts.pending, 102);
+  const seen = new Set();
+  let after;
+  do {
+    const rows = await reviewer.foodReview('page', { queue: 'pending', after });
+    for (const row of rows.rows) seen.add(row.id);
+    after = rows.next;
+  } while (after);
+  assert.equal(seen.size, 102);
+  assert.ok(!seen.has(own.id));
+  await reviewer.foodReview('submit', { id: own.id, version: first.rows[0].version, food: food() });
+  assert.equal((await reviewer.foodReview('page')).queue, 'pending');
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendIntent, replayAdditions } from './pendingRecord.js';
+import { appendIntent, rebaseFoodEdit, replayAdditions } from './pendingRecord.js';
 
 const date = '2026-12-12';
 const profile = { accountRole: 'patient' };
@@ -38,4 +38,32 @@ test('edits, removals and linked drinks require manual conflict resolution', () 
   for (const fluids of [[], [drink('d', 150)], [...days[date].fluids, { ...drink('linked', 200), entryId: 'meal' }]]) {
     assert.equal(appendIntent(empty.entries, days, { ...empty, dayRecords: { [date]: { fluids } } }), undefined);
   }
+});
+
+test('merge only an unchanged existing food with unrelated updates on a newer revision', () => {
+  const base = { profile, entries: [food('a'), food('b')], dayRecords: {} };
+  const next = structuredClone(base);
+  next.entries[1].servings = 1.5;
+  const latest = structuredClone(base);
+  latest.entries[0].servings = 2;
+  latest.dayRecords[date] = { fluids: [{ id: 'drink', amountMl: 150 }] };
+  const combined = rebaseFoodEdit(base, next, latest);
+  assert.deepEqual(combined.entries.map(entry => entry.servings), [2, 1.5]);
+  assert.equal(combined.dayRecords, latest.dayRecords);
+  assert.equal(rebaseFoodEdit(base, next, combined), combined);
+  for (const mutate of [
+    row => { row.entries[1].servings = 3; },
+    row => { row.entries.splice(1); },
+    row => { row.entries.push(food('b')); },
+    row => { row.profile.accountRole = 'dietitian'; },
+    row => { row.dayRecords[date].fluids[0].entryId = 'b'; },
+    row => { row.customRecipes = [{ id: 'other' }]; },
+  ]) {
+    const changed = structuredClone(latest);
+    mutate(changed);
+    assert.equal(rebaseFoodEdit(base, next, changed), null);
+  }
+  assert.equal(rebaseFoodEdit(base, { ...next, entries: next.entries.toReversed() }, latest), null);
+  next.entries[1].date = '2026-12-11';
+  assert.equal(rebaseFoodEdit(base, next, latest), null);
 });

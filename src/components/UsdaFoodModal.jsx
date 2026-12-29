@@ -1,3 +1,4 @@
+import { useEditorGuard } from '../hooks/useEditorGuard';
 import { useState, useRef, useEffect } from 'react';
 import { createUsdaSelection, householdPortionLabel, validHouseholdPortion, resolveEatenPortion, usdaFoodSnapshot, isUnspecifiedFood } from '../utils/usdaSelection.js';
 import { NUTRIENT_KEYS } from '../utils/nutrientCatalog.js';
@@ -27,6 +28,7 @@ export default function UsdaFoodModal({ open, onClose, onAdd }) {
   const pending = useRef(false);
   const searchRequest = useRef(null);
   const saving = useRef(false);
+  const guard = useEditorGuard({ busy: saving.current, dirty: Boolean(food && (quantity || grams || matchConfirmed || notes)), message: 'Discard this food portion?' });
   const cancelSearch = () => {
     searchRequest.current?.abort();
     searchRequest.current = null;
@@ -43,7 +45,7 @@ export default function UsdaFoodModal({ open, onClose, onAdd }) {
     return () => { cancelSearch(); selection.current.cancel(); };
   }, [open]);
   const close = () => {
-    if (saving.current) return;
+    if (saving.current || !guard.canClose()) return;
     cancelSearch();
     selection.current.cancel();
     onClose();

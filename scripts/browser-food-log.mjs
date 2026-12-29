@@ -49,7 +49,7 @@ try {
   {
     const state = await setup(), page = await state.open();
     await button(page, 'Recipes').click();
-    await button(page, 'Import a recipe').click();
+    await button(page, 'Import recipe').click();
     const form = page.locator('.recipe-import');
     await form.getByText(/saved with your account record/).waitFor();
     await form.getByLabel('Recipe source URL').fill('https://example.invalid/fixture');

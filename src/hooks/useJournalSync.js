@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { localDateKey } from '../utils/nutrition.js';
 import { immutableJournal } from '../utils/journalWindow.js';
 import { defaultProfile } from '../data/defaultProfile.js';
-import { createDraftQueue, resolveDraft } from '../utils/draftQueue.js';
+import { createDraftQueue, dayOnlyDraft, resolveDraft } from '../utils/draftQueue.js';
 import { normalizeEntryOrder } from '../utils/meals.js';
-import { appendIntent, samePendingRecord } from '../utils/pendingRecord.js';
+import { appendIntent, rebaseFoodEdit, replayAdditions, samePendingRecord } from '../utils/pendingRecord.js';
 import { normalizeProfileDraft } from '../utils/profile.js';
 import { normalizeConfirmedDays } from '../utils/recording.js';
 
@@ -17,7 +17,20 @@ function openRecord(source, defaultRole) {
     customRecipes: source?.customRecipes || [], customRecipeDetails: source?.customRecipeDetails || {} });
 }
 
-export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
+function journalWindow(account, receipts = []) {
+  if (!receipts.every(dayOnlyDraft)) return undefined;
+  const months = new Set(account.months);
+  if (account.scope) {
+    for (const entry of account.record.entries) months.add(entry.date.slice(0, 7));
+    for (const date of Object.keys(account.record.dayRecords)) months.add(date.slice(0, 7));
+  }
+  for (const draft of receipts) {
+    for (const date of Object.keys(draft.patch.days)) months.add(date.slice(0, 7));
+  }
+  return { recent: localDateKey(), months };
+}
+
+export function useJournalSync({ onReset, onReady, onNotice, defaultRole, editors, editorOpen }) {
   const active = useRef(null);
   const sessionEpoch = useRef(0);
   // A cross-tab logout must hide private UI immediately, even if local storage
@@ -30,6 +43,7 @@ export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
   const [syncStatus, setStatus] = useState('');
   const [storageError, setError] = useState('');
   const [drafts, setDrafts] = useState([]);
+  const [incoming, setIncoming] = useState(null);
   const [recovering, setRecovering] = useState(false);
   const target = active.current;
   const pending = drafts[0];
@@ -51,13 +65,78 @@ export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
 
   useEffect(() => {
     if (!target || !cloudReady) return;
+    let channel;
+    const receive = event => {
+      if (!isCurrent() || event.data === target.version || typeof event.data !== 'string') return;
+      void readIncoming();
+    };
+    if (!target.session.localPreview && typeof BroadcastChannel === 'function') {
+      try {
+        channel = new BroadcastChannel('nepholio-journal:' + target.owner);
+        channel.onmessage = receive;
+        target.channel = channel;
+      } catch { /* Storage events provide the fallback. */ }
+    }
     const changed = event => {
       if (target !== active.current || target.busy || (event.key !== null && !target.queue.belongsToOwner(event.key))) return;
       refreshDrafts(target);
+      if (!channel && event.newValue === null && !target.session.localPreview) void readIncoming();
     };
+    const reconnect = () => { if (isCurrent() && target.refreshFailed) void readIncoming(); };
+    window.addEventListener('online', reconnect);
+    window.addEventListener('focus', reconnect);
     window.addEventListener('storage', changed);
-    return () => window.removeEventListener('storage', changed);
+    return () => {
+      channel?.close();
+      target.channel = null;
+      window.removeEventListener('storage', changed);
+      window.removeEventListener('online', reconnect);
+      window.removeEventListener('focus', reconnect);
+    };
   }, [target, cloudReady]);
+
+  function publish(account, version) {
+    // No food, patient name or other journal data leaves this tab.
+    try { account.channel?.postMessage(version); } catch { /* A closing tab cannot receive. */ }
+  }
+
+  async function readIncoming() {
+    if (!target || !isCurrent()) return;
+    const request = ++target.refreshId;
+    target.refreshFailed = false;
+    try {
+      const scope = target.scope;
+      const row = await target.session.client.own(journalWindow(target), true);
+      if (!isCurrent() || request !== target.refreshId) return;
+      if (scope !== target.scope) return readIncoming();
+      if (!row || (row.owner_id && row.owner_id !== target.owner)) throw Error();
+      if (row.updated_at === target.version) { setIncoming(null); return; }
+      setIncoming({ row, record: openRecord(row.record, target.defaultRole), request, scope });
+    } catch {
+      if (!isCurrent() || request !== target.refreshId) return;
+      target.refreshFailed = true;
+      setIncoming({ failed: true });
+    }
+  }
+
+  // Refresh an idle view in place. An editor keeps its original baseline until
+  // the user saves or closes it. A preview never replaces a pending receipt.
+  useEffect(() => {
+    if (!incoming?.row || !target || !isCurrent() || target.busy || pending || editorOpen || editors.hasChanges()) return;
+    if (incoming.request !== target.refreshId) return;
+    if (incoming.scope !== target.scope) { void readIncoming(); return; }
+    try {
+      incoming.row.accept?.();
+      target.version = incoming.row.updated_at;
+      target.scope = incoming.row.scope;
+      target.record = incoming.record;
+      setRecord(incoming.record);
+      setIncoming(null);
+      setStatus('Updated from another tab.');
+    } catch {
+      void readIncoming();
+    }
+  }, [incoming, target, editorOpen, pending, record, editors]);
 
   useEffect(() => {
     const leaving = event => {
@@ -80,7 +159,7 @@ export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
     setStatus(account.session.localPreview ? 'Saved on this device for preview.' : 'Your changes save automatically.');
     for (const receipt of account.queue.list()) {
       try {
-        if (row && !row.scope && resolveDraft(receipt, next, account.version) === next) release(account, receipt);
+        if (row && (!row.scope || dayOnlyDraft(receipt)) && resolveDraft(receipt, next, account.version) === next) release(account, receipt);
       } catch { /* Keep malformed or conflicting input available for download. */ }
     }
     const initial = refreshDrafts(account);
@@ -100,18 +179,18 @@ export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
     if (force && previous?.busy) { setError('Wait for the current save to finish before refreshing.'); return; }
     const epoch = ++sessionEpoch.current;
     const account = session ? {
-      epoch, session, owner: session.account.id, queue: createDraftQueue(session.account.id), defaultRole: defaultRole(),
+      epoch, session, months: new Set(), refreshId: 0, owner: session.account.id, queue: createDraftQueue(session.account.id), defaultRole: defaultRole(),
     } : null;
     active.current = account;
-    setCareSession(session); setRecord(openRecord()); setReady(false);
+    setIncoming(null); setCareSession(session); setRecord(openRecord()); setReady(false);
     setLoadError(''); setError(''); setDrafts([]); setRecovering(false);
     onReset(session);
     if (!account) { setStatus(''); return; }
     setStatus(session.localPreview ? 'Opening the local preview…' : 'Loading your private cloud record…');
     try {
-      // Recovery and an explicit full refresh need the complete ordered record.
-      const full = force || volatile.current.has(account.owner) || account.queue.list().length > 0;
-      const row = await session.client.own(full ? undefined : { recent: localDateKey() });
+      const receipts = account.queue.list();
+      if (volatile.current.has(account.owner)) receipts.push(volatile.current.get(account.owner));
+      const row = await session.client.own(force ? undefined : journalWindow(account, receipts));
       if (active.current === account) present(account, row);
     } catch (error) {
       if (active.current !== account) return;
@@ -153,6 +232,7 @@ export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
       if (!isCurrent()) return false;
       base = openRecord(row.record, target.defaultRole);
       target.record = base;
+      for (const month of months) target.months.add(month);
       target.scope = row.scope;
       setRecord(base);
       setError('');
@@ -167,17 +247,52 @@ export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
     return commit(record, profile, entries, dayRecords, library);
   }
 
+  async function saveChange(base, next, intent) {
+    const client = target.session.client;
+    // Prefer the already validated window. If the signal raced this save,
+    // use the server's conflict snapshot instead. Never retry in a loop.
+    let latest = incoming?.request === target.refreshId && incoming.scope === target.scope && incoming.row;
+    if (!latest) {
+      try {
+        const saved = await client.save(next, target.version, target.scope);
+        return { ...saved, record: next };
+      } catch (conflict) {
+        if (!isCurrent() || conflict.code !== 'record_conflict' || !conflict.latest) throw conflict;
+        latest = conflict.latest;
+      }
+    }
+    const current = openRecord(latest.record, target.defaultRole);
+    const merged = intent ? replayAdditions({ record: next, intent }, current) : rebaseFoodEdit(base, next, current);
+    if (!merged) {
+      setIncoming({ row: latest, record: current, request: ++target.refreshId, scope: target.scope });
+      throw Error('The saved version changed. Review both versions before deciding which changes to keep.');
+    }
+    const undo = latest.accept?.();
+    try {
+      const saved = merged === current ? latest : await client.save(merged, latest.updated_at, latest.scope);
+      return { ...saved, record: merged };
+    } catch (error) {
+      undo?.();
+      void readIncoming();
+      throw error;
+    }
+  }
+
   async function commit(base, profile, entries, dayRecords, library) {
     if (!isCurrent()) return false;
     if (!target || target.busy || target.record !== base) {
       setError('The record changed or a save is in progress. Please retry.'); return false;
     }
-    const next = { profile, entries, dayRecords, customRecipes: library.customRecipes, customRecipeDetails: library.customRecipeDetails };
+    let next = { profile, entries, dayRecords, customRecipes: library.customRecipes, customRecipeDetails: library.customRecipeDetails };
     const intent = profile === base.profile ? appendIntent(base.entries, base.dayRecords, next) : undefined;
     let draft;
     if (pending && (!intent || pending.key === target.failedKey || target.initialDrafts?.has(pending.key))) {
-      // A partial view can't verify a saved draft's global insertion order.
-      const attempted = !target.scope && pending.version === target.version && resolveDraft(pending, base, target.version);
+      // Retry the same operation only. A full insertion order may reference
+      // unseen dates, so never apply it to a partial view.
+      const prior = target.failedAttempt;
+      const attempted = pending.version === target.version && (
+        prior?.key === pending.key && prior.base === base ? prior.next :
+          (!target.scope || dayOnlyDraft(pending)) && resolveDraft(pending, base, target.version));
       if (!attempted || !samePendingRecord(next, attempted)) {
         setError('Resolve the unsynced draft before making another change.'); return false;
       }
@@ -189,12 +304,20 @@ export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
       draft ||= target.queue.stage(base, next, target.version, intent, target.scope);
       target.inFlight = draft;
       if (!draft.durable) volatile.current.set(target.owner, draft);
-      const saved = await target.session.client.save(next, target.version, target.scope);
+      const signalAtSave = target.refreshId;
+      const saved = await saveChange(base, next, intent);
+      next = saved.record || next;
       if (!isCurrent()) return false;
       target.version = saved.updated_at;
       target.record = immutableJournal(next);
       target.scope = saved.scope;
       target.failedKey = null;
+      target.failedAttempt = null;
+      const checkAgain = signalAtSave !== target.refreshId;
+      target.refreshId++;
+      setIncoming(null);
+      if (checkAgain) void readIncoming();
+      publish(target, saved.updated_at);
       setRecord(next);
       setError('');
       release(target, draft);
@@ -205,6 +328,7 @@ export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
       if (isCurrent()) {
         if (draft) {
           target.failedKey = draft.key;
+          target.failedAttempt = { key: draft.key, base, next };
           refreshDrafts(target, draft);
         }
         const message = draft?.durable ? 'Not synced. A draft is stored on this device.' :
@@ -218,26 +342,32 @@ export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
 
   async function retryPending(discard = false) {
     if (!target || !isCurrent() || target.busy || !pending) return;
+    const retryRecord = !discard && target.failedAttempt?.key === pending.key ? target.failedAttempt.next : null;
+    if (!editors.canLeave(retryRecord)) return;
     if (discard && !window.confirm('Discard this unsynced draft and use the latest saved record? Download a copy first if needed.')) return;
     target.busy = true; setRecovering(true); setError('');
     try {
-      const latest = await target.session.client.own();
+      const latest = await target.session.client.own(journalWindow(target, [pending]));
       if (!isCurrent()) return;
       if (!latest && pending.version != null) throw Error('No saved record was found. Download this draft before leaving.');
       let saved = latest;
       if (!discard) {
         const version = latest?.updated_at ?? null;
         const base = latest ? openRecord(latest.record, target.defaultRole) : null;
-        const next = resolveDraft(pending, base, version);
+        const prior = target.failedAttempt;
+        const next = resolveDraft(pending, base, version) ||
+          (prior?.key === pending.key && rebaseFoodEdit(prior.base, prior.next, base));
         if (!next) throw Error('The saved record changed. Download the draft before using the saved version. Re-enter any changes you want to keep.');
         if (!base || (next !== base && !samePendingRecord(next, base))) {
-          saved = await target.session.client.save(next, version);
+          saved = await target.session.client.save(next, version, latest?.scope);
+          if (isCurrent()) publish(target, saved.updated_at);
         }
       }
       if (!isCurrent()) return;
       release(target, pending);
       // Replace the render generation so late callbacks from old editors cannot save.
-      const refreshed = { ...target, epoch: ++sessionEpoch.current, failedKey: null, busy: false };
+      const refreshed = { ...target, epoch: ++sessionEpoch.current, failedKey: null, failedAttempt: null, busy: false };
+      setIncoming(null);
       active.current = refreshed;
       onReset(target.session);
       present(refreshed, saved);
@@ -259,6 +389,6 @@ export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
       : 'The unsynced draft is only in this tab. Cancel and download it before closing. Sign out anyway?');
   }
 
-  return { record, careSession, cloudReady, cloudLoadError, syncStatus, storageError, recovering, drafts,
+  return { record, careSession, cloudReady, cloudLoadError, syncStatus, storageError, recovering, drafts, incoming, readIncoming,
     connectSession, persist, needsMonth, withDates, usualEntries, retryPending, canSignOut, sessionEpoch, epoch: target?.epoch, isCurrent };
 }

@@ -167,6 +167,20 @@
 .history-meal-report-row small, .history-food-items small { display: block; margin-top: 4px; color: var(--muted); font-size: 13px; }
 .history-food-items article { padding: 12px 0; overflow-wrap: anywhere; }
 .history-food-items button { flex-shrink: 0; }
+.history-food-items .history-view-recipe {
+  max-width: 100%;
+  min-height: 44px;
+  padding: 4px 0;
+  color: #355f53;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-weight: 650;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  overflow-wrap: anywhere;
+}
 .history-report-empty { display: grid; justify-items: center; gap: 6px; padding: 24px; text-align: center; }
 .history-report-empty svg { color: var(--green-700); }
 .history-report-note {
@@ -235,4 +249,9 @@
 @media (forced-colors: active) {
   .history-calendar-day.selected b { outline: 2px solid Highlight; }
   .calendar-review { border: 3px solid CanvasText; }
+}
+
+/* Reserve at least 280px for the seven cells with a desktop scrollbar. */
+@media (max-width: 335px) {
+  .app-shell .history-calendar-page { padding-inline: 10px; }
 }

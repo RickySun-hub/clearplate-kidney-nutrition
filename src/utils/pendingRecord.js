@@ -66,3 +66,31 @@ export function replayAdditions(draft, latest) {
   }
   return null;
 }
+
+// Only a single unchanged, existing food may receive an in-place edit on a
+// newer revision. Preserve every other row, day, profile and library field.
+export function rebaseFoodEdit(base, next, latest) {
+  if (!latest || base.entries.length !== next.entries.length ||
+      !equalJson(base.profile, latest.profile) || !equalJson(base.profile, next.profile) ||
+      !equalJson(base.dayRecords, next.dayRecords)) return null;
+  for (const key of ['customRecipes', 'customRecipeDetails']) {
+    if (!equalJson(base[key], next[key]) || !equalJson(base[key], latest[key])) return null;
+  }
+  let replacement, original;
+  for (let i = 0; i < base.entries.length; i++) {
+    const before = base.entries[i], after = next.entries[i];
+    if (before === after || equalJson(before, after)) continue;
+    if (original || !before.id || before.id !== after.id || before.date !== after.date ||
+        before.sortOrder !== after.sortOrder || before.meal !== after.meal) return null;
+    original = before;
+    replacement = after;
+  }
+  if (!original || base.entries.filter(entry => entry.id === original.id).length !== 1) return null;
+  const matches = latest.entries.filter(entry => entry.id === original.id);
+  if (matches.length !== 1) return null;
+  if (equalJson(matches[0], replacement)) return latest;
+  if (!equalJson(matches[0], original)) return null;
+  const linked = record => (record.dayRecords[original.date]?.fluids || []).filter(drink => drink.entryId === original.id);
+  if (!equalJson(linked(base), linked(latest))) return null;
+  return { ...latest, entries: latest.entries.map(entry => entry === matches[0] ? replacement : entry) };
+}

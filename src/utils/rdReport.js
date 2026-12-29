@@ -1,7 +1,72 @@
 import { validConversation, conversationText } from './mealConversation.js';
 import { NUTRIENTS, NUTRIENT_KEYS, validNutrientValue } from './nutrientCatalog.js';
+export const REPORT_BYTE_LIMIT = 5 * 1024 * 1024;
+export const REPORT_ROW_LIMIT = 10000;
+const sizeError = 'JSON reports can contain up to 5 MiB. Choose a shorter date range or exclude conversations.';
+const rowError = 'JSON reports can contain up to 10,000 items. Choose a shorter date range.';
+const encoder = new TextEncoder();
+export function checkReportSize(bytes) {
+  if (bytes > REPORT_BYTE_LIMIT) throw new Error(sizeError);
+}
+
+// Ordinary reports stay v1. Avoid expanding a shared conversation once per
+// food and meal review in a long report, while preserving the original text.
+export function encodeDeviceReport(report) {
+  if (report.rows.length > REPORT_ROW_LIMIT) throw new Error(rowError);
+  const conversations = [], indices = new Map();
+  let expanded = 0, unique = 0;
+  function reference(record) {
+    if (record.conversation === undefined) return record;
+    const { conversation, ...fields } = record;
+    const key = JSON.stringify(conversation);
+    const bytes = encoder.encode(key).length;
+    expanded += bytes;
+    if (!indices.has(key)) {
+      unique += bytes;
+      checkReportSize(unique);
+      indices.set(key, conversations.length);
+      conversations.push(conversation);
+    }
+    return { ...fields, conversationIndex: indices.get(key) };
+  }
+  const rows = report.rows.map(reference);
+  const mealReviews = Object.fromEntries(Object.entries(report.mealReviews ?? {}).map(([date, meals]) =>
+    [date, Object.fromEntries(Object.entries(meals).map(([meal, review]) => [meal, reference(review)]))]));
+  if (expanded <= REPORT_BYTE_LIMIT) {
+    const json = JSON.stringify(report);
+    if (encoder.encode(json).length <= REPORT_BYTE_LIMIT) {
+      validateDeviceReport(report);
+      return json;
+    }
+  }
+  const compact = { ...report, version: 2, rows, mealReviews, conversations };
+  const json = JSON.stringify(compact);
+  checkReportSize(encoder.encode(json).length);
+  validateDeviceReport(compact);
+  return json;
+}
+
 export function validateDeviceReport(value) {
-  if (!['renalsync-device-report', 'clearplate-device-report'].includes(value?.schema) || value.version !== 1 || !Array.isArray(value.rows) || value.rows.length > 10000) throw new Error('Choose a Nepholio version 1 device report with at most 10,000 items.');
+  if (!['renalsync-device-report', 'clearplate-device-report'].includes(value?.schema) || ![1, 2].includes(value.version) || !Array.isArray(value.rows))
+    throw new Error('Choose a Nepholio version 1 or 2 device report.');
+  if (value.rows.length > REPORT_ROW_LIMIT) throw new Error(rowError);
+  if (value.version === 2 && (!Array.isArray(value.conversations) || !value.conversations.every(validConversation)))
+    throw new Error('Report contains an invalid conversation.');
+  function readConversation(record) {
+    if (value.version === 1) {
+      if (record.conversation !== undefined && !validConversation(record.conversation)) throw new Error('Report contains an invalid conversation.');
+      return record.conversation || [];
+    }
+    const index = record?.conversationIndex;
+    if (record?.conversation !== undefined || (index !== undefined && (!Number.isInteger(index) || index < 0 || index >= value.conversations.length)))
+      throw new Error('Report contains an invalid conversation reference.');
+    return index === undefined ? [] : value.conversations[index];
+  }
+  if (value.version === 2) {
+    for (const reviews of Object.values(value.mealReviews ?? {})) {
+      for (const review of Object.values(reviews ?? {})) readConversation(review);
+    }
+  }
   if (value.nutrientUnits) {
     // Older reports listed the full unit table even for a partial selection.
     const columns = Object.keys(value.nutrientUnits);
@@ -22,9 +87,8 @@ export function validateDeviceReport(value) {
       if (amount !== null && amount !== undefined && !validNutrientValue(amount)) throw new Error('Report contains an invalid nutrient amount.');
       nutrients[key] = amount === null || amount === undefined ? null : Number(amount);
     }
-    if (row.conversation !== undefined && !validConversation(row.conversation)) throw new Error('Report contains an invalid conversation.');
     const text = (key) => typeof row[key] === 'string' ? row[key].slice(0, 500) : null;
-    return { date: row.date, time: text('time'), name: row.name, servings: Number(row.servings), meal: text('meal'), source: text('source'), recordedAt: text('recordedAt'), confirmedAt:text('confirmedAt'), inputMethod:text('inputMethod'), conversation:row.conversation || [], nutrients };
+    return { date: row.date, time: text('time'), name: row.name, servings: Number(row.servings), meal: text('meal'), source: text('source'), recordedAt: text('recordedAt'), confirmedAt:text('confirmedAt'), inputMethod:text('inputMethod'), conversation: readConversation(row), nutrients };
   });
   return { rows };
 }

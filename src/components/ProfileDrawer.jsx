@@ -1,3 +1,4 @@
+import { useEditorGuard } from '../hooks/useEditorGuard';
 import { ChevronRight, ExternalLink, LogOut, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import useDialogFocus from "../hooks/useDialogFocus";
@@ -26,6 +27,7 @@ export default function ProfileDrawer({ navigation, open, profile, saveError, on
   const decisionRef = useRef(null);
   const wasOpenRef = useRef(false);
   const submittingRef = useRef(false);
+  useEditorGuard({ dirty: open && profileHasUnsavedChanges(initialDraftRef.current, draft), busy: pending });
   const requestClose = useCallback(() => {
     if (submittingRef.current) return;
     if (profileHasUnsavedChanges(initialDraftRef.current, draft)) setPendingAction('close');

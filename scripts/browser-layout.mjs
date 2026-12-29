@@ -55,6 +55,10 @@ try {
   assert.ok(await page.evaluate(rightScroll) > 0);
   await page.locator('#overflow-control').evaluate(el => el.remove());
   console.log('PASS submission layout, 320–1280 px and positive overflow control');
+  page.once('dialog', dialog => {
+    assert.match(dialog.message(), /unsaved submission/);
+    return dialog.accept();
+  });
   await button(page, 'Back to Today').click();
   await page.locator('.record-entry').waitFor();
   await button(page, 'History').click();
@@ -72,7 +76,19 @@ try {
     assert.ok(box.width >= 40 && box.height >= 44);
     assert.equal(await date.evaluate(checkTarget), '');
   }
-  console.log('PASS calendar targets, trend and meal columns at narrow and wide breakpoints');
+  for (const [width, height] of [[320, 640], [568, 320], [667, 375], [800, 390], [801, 390], [834, 1112],
+    [844, 390], [896, 414], [900, 520], [901, 375], [915, 412], [1024, 520]]) {
+    await page.setViewportSize({ width, height });
+    assert.equal(await page.evaluate(rightScroll), 0, 'Horizontal overflow at ' + width);
+    assert.ok(await page.locator('.topbar nav').evaluate(nav => nav.scrollHeight <= nav.clientHeight + 1));
+    const targets = page.locator('.topbar nav button, .history-calendar-day.selected');
+    assert.equal(await targets.count(), 5);
+    for (const target of await targets.all()) {
+      await target.focus();
+      assert.equal(await target.evaluate(checkTarget), '', 'Covered target at ' + width);
+    }
+  }
+  console.log('PASS calendar targets, landscape navigation, trend and meal columns at narrow and wide breakpoints');
   await button(page, 'Recipes').click();
   await page.locator('.recipe-card-open').first().waitFor();
   for (const [i, recipe] of recipes.entries()) {

@@ -1,3 +1,4 @@
+import { useEditorGuard } from '../hooks/useEditorGuard';
 import { Check, ChevronLeft, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { recipeImages } from '../data/seed';
@@ -20,7 +21,8 @@ export default function AddMealModal({ recipes, recipeDetails = defaultDetails, 
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const lock = useRef(false);
-  const close = useCallback(() => { if (!lock.current) onClose(); }, [onClose]);
+  const guard = useEditorGuard({ busy: pending, message: 'Discard this meal draft?' });
+  const close = useCallback(() => { if (!lock.current && guard.canClose()) onClose(); }, [onClose, guard]);
   const dialog = useDialogFocus(true, close);
   const makeSelection = useCallback(recipe => ({ servings: 1, food: recipeRecordingBase(recipe, recipeDetails[recipe.id], recipeAudits[recipe.id], usdaFoods) }), [recipeDetails]);
   useEffect(() => {
@@ -32,7 +34,10 @@ export default function AddMealModal({ recipes, recipeDetails = defaultDetails, 
   }, [initialRecipeId, initialMeal]);
   const results = useMemo(() => recipes.filter(recipe => recipe.name.toLowerCase().includes(search.trim().toLowerCase())), [recipes, search]);
   const selectedEntries = Object.entries(selected);
-  const update = (id, patch) => setSelected(current => ({ ...current, [id]: { ...current[id], ...patch } }));
+  const update = (id, patch) => {
+    guard.markChanged();
+    setSelected(current => ({ ...current, [id]: { ...current[id], ...patch } }));
+  };
   const validPortions = selectedEntries.length > 0 && selectedEntries.every(([, item]) => Number.isFinite(Number(item.servings)) && Number(item.servings) > 0 && Number(item.servings) <= 1000);
   const save = async () => {
     if (lock.current) return;
@@ -45,11 +50,19 @@ export default function AddMealModal({ recipes, recipeDetails = defaultDetails, 
     } catch (err) { setError(err.message || 'Changes could not be saved. Try again.'); }
     finally { lock.current = false; setPending(false); }
   };
-  return <div className="modal-backdrop" role="presentation" onMouseDown={close}><section ref={dialog} className="meal-modal recording-modal" role="dialog" aria-modal="true" aria-labelledby="add-meal-title" tabIndex={-1} aria-busy={pending} onMouseDown={e => e.stopPropagation()}>
+  return <div className="modal-backdrop" role="presentation" onMouseDown={close}><section onChangeCapture={guard.markChanged} ref={dialog} className="meal-modal recording-modal" role="dialog" aria-modal="true" aria-labelledby="add-meal-title" tabIndex={-1} aria-busy={pending} onMouseDown={e => e.stopPropagation()}>
     <header className="modal-header"><div><span className="recording-eyebrow">A little more personal</span><h2 id="add-meal-title">Record food</h2><p>Make this meal yours before saving.</p></div><button className="icon-button" aria-label="Close food recorder" disabled={pending} onClick={close}><X /></button></header>
     <ol className="recording-steps" aria-label="Recording steps">{['Choose food', 'Your portion', 'Time & meal'].map((label, index) => <li key={label} aria-current={step === index + 1 ? 'step' : undefined} className={step >= index + 1 ? 'active' : ''}><span>{index + 1}</span>{label}</li>)}</ol>
     <div className="recording-body">
-      {step === 1 && <><label className="search-field"><Search size={20} aria-hidden="true" /><input data-dialog-initial-focus aria-label="Search recipes" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search your recipes" /></label><p className="field-note">Choose one or more recipes. You can adjust each portion next.</p><div className="recording-recipe-list">{results.map(recipe => <button key={recipe.id} type="button" className={`recording-recipe-choice ${selected[recipe.id] ? 'selected' : ''}`} aria-pressed={Boolean(selected[recipe.id])} onClick={() => setSelected(current => { const next = { ...current }; if (next[recipe.id]) delete next[recipe.id]; else next[recipe.id] = makeSelection(recipe); return next; })}>{recipeImages[recipe.id] ? <img src={recipeImages[recipe.id]} alt="" /> : <span className="recipe-placeholder">{recipe.name[0]}</span>}<span><strong>{recipe.name}</strong><small>{formatAmount(recipe.calories)} kcal · {formatAmount(recipe.protein, 1)} g protein per serving</small></span><span className="check-mark">{selected[recipe.id] && <Check size={16} />}</span></button>)}{!results.length && <p>No matching recipes. Try a different name.</p>}</div></>}
+      {step === 1 && <><label className="search-field"><Search size={20} aria-hidden="true" /><input data-dialog-initial-focus aria-label="Search recipes" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search your recipes" /></label><p className="field-note">Choose one or more recipes. You can adjust each portion next.</p><div className="recording-recipe-list">{results.map(recipe => <button key={recipe.id} type="button" className={`recording-recipe-choice ${selected[recipe.id] ? 'selected' : ''}`} aria-pressed={Boolean(selected[recipe.id])} onClick={() => {
+        guard.markChanged();
+        setSelected(current => {
+          const next = { ...current };
+          if (next[recipe.id]) delete next[recipe.id];
+          else next[recipe.id] = makeSelection(recipe);
+          return next;
+        });
+      }}>{recipeImages[recipe.id] ? <img src={recipeImages[recipe.id]} alt="" /> : <span className="recipe-placeholder">{recipe.name[0]}</span>}<span><strong>{recipe.name}</strong><small>{formatAmount(recipe.calories)} kcal · {formatAmount(recipe.protein, 1)} g protein per serving</small></span><span className="check-mark">{selected[recipe.id] && <Check size={16} />}</span></button>)}{!results.length && <p>No matching recipes. Try a different name.</p>}</div></>}
       {step === 2 && <><p className="recording-help">Adjust what you actually ate. Changes apply to this record only.</p>{selectedEntries.map(([id, item]) => <RecipePortionEditor key={id} food={item.food} servings={item.servings} disabled={pending} onServingsChange={servings => update(id, { servings })} onOverridesChange={overrides => update(id, { food: customizeRecipe(item.food, overrides) })} />)}</>}
       {step === 3 && <><MealMomentFields value={moment} onChange={setMoment} disabled={pending} /><section className="recording-review"><h3>Ready to record</h3>{selectedEntries.map(([id, item]) => <div key={id}><strong>{item.food.name}</strong><span>{formatAmount(item.servings, 2)} serving{Number(item.servings) === 1 ? '' : 's'}{Object.keys(item.food.recipeCustomization.overrides).length ? ' · ingredients adjusted' : ''}</span></div>)}<p>Your original recipes stay unchanged.</p></section></>}
     </div>

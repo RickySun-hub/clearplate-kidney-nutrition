@@ -11,6 +11,7 @@ export default function MealRow({
   isDragging = false,
   isDropTarget = false,
   onOpenDetails,
+  recipeTrigger,
   onRemove,
   onEdit,
   onDragPointerDown,
@@ -53,7 +54,7 @@ export default function MealRow({
         </button>
       )}
       {onOpenDetails && !editMode ? (
-        <button className="meal-row-open" type="button" onClick={onOpenDetails} aria-label={`Open ingredients and cooking instructions for ${item.name}`}>{content}</button>
+        <button ref={recipeTrigger} className="meal-row-open" type="button" onClick={onOpenDetails} aria-label={`Open ingredients and cooking instructions for ${item.name}`}>{content}</button>
       ) : (
         <div className="meal-row-static">{content}</div>
       )}

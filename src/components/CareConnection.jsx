@@ -34,6 +34,19 @@ export default function CareConnection({ activePage = true, onBack, backLabel="B
   const [now, setNow] = useState(Date.now());
   useEffect(() => { if (!sentTo) return; const id=setInterval(()=>setNow(Date.now()),1000); return ()=>clearInterval(id); }, [sentTo]);
   const [ready, setReady] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [unavailable, setUnavailable] = useState(false);
+  const canRetry = useRef(false);
+  function retryConnection() {
+    if (!canRetry.current) return;
+    canRetry.current = false;
+    setUnavailable(false);
+    setMessage('Checking cloud connection…');
+    setAttempt(value => value + 1);
+  }
+  useEffect(() => {
+    if (!['home', 'how-it-works'].includes(requestedMode)) retryConnection();
+  }, [requestedMode]);
   const [account, setAccount] = useState(null);
   const accountRef = useRef(account);
   accountRef.current = account;
@@ -50,10 +63,19 @@ export default function CareConnection({ activePage = true, onBack, backLabel="B
   useEffect(() => {
     let mounted = true;
     mountedRef.current = true;
-    fetch('/api/care-config', { cache: 'no-store' }).then(async (response) => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    fetch('/api/care-config', { cache: 'no-store', signal: controller.signal }).then(async (response) => {
       if (!response.ok) throw new Error();
       const config = await response.json();
+      clearTimeout(timeout);
       if (!mounted) return;
+      if (config?.configured === false) {
+        canRetry.current = true;
+        setUnavailable(true);
+        setMessage('Cloud connection is unavailable. Sign-in is not configured for this site. Please contact the site owner.');
+        return;
+      }
       client.current = createCareCloud(config);
       setReady(true); setMessage(initialNotice);
       client.current.phoneAvailable().then(enabled=>{if(mounted)setPhoneAvailable(enabled);}).catch(()=>{});
@@ -62,7 +84,13 @@ export default function CareConnection({ activePage = true, onBack, backLabel="B
         const user = await client.current.finishGoogleSignIn() || await client.current.restoreSession();
         if (mounted && user) { setAccount(user); callbacks.current.onSessionChange?.({ accessToken: client.current.accessToken(), account: user, client: client.current }); setMessage(''); }
       } catch (error) { if (mounted) setMessage(error.message); }
-    }).catch(() => { if (mounted) setMessage('Cloud connection is unavailable. Sign-in and saving require a configured connection.'); });
+    }).catch(() => {
+      clearTimeout(timeout);
+      if (!mounted) return;
+      canRetry.current = true;
+      setUnavailable(true);
+      setMessage('Cloud connection is unavailable. Check your connection and try again to sign in.');
+    });
     let revision = 0;
     const conceal = value => {
       verifying.current = value;
@@ -102,7 +130,8 @@ export default function CareConnection({ activePage = true, onBack, backLabel="B
         if (mounted && run === revision && mustVerify) conceal(false);
       }
     };
-    const renew = () => { void refreshSession(); };
+    const renew = () => { if (canRetry.current) retryConnection(); else void refreshSession(); };
+    window.addEventListener('online', retryConnection);
     const storageChanged = event => {
       if (!client.current || (event.key !== null && event.key !== client.current.storageKey)) return;
       client.current.forgetSession();
@@ -113,8 +142,19 @@ export default function CareConnection({ activePage = true, onBack, backLabel="B
     const timer = window.setInterval(renew,30000);
     window.addEventListener('focus',renew);
     window.addEventListener('storage',storageChanged);
-    return () => { mounted = false; mountedRef.current = false; if (verifying.current) conceal(false); clearInterval(timer); window.removeEventListener('focus',renew); window.removeEventListener('storage',storageChanged); client.current?.dispose(); };
-  }, []);
+    return () => {
+      mounted = false;
+      mountedRef.current = false;
+      controller.abort();
+      clearTimeout(timeout);
+      if (verifying.current) conceal(false);
+      clearInterval(timer);
+      window.removeEventListener('online', retryConnection);
+      window.removeEventListener('focus', renew);
+      window.removeEventListener('storage', storageChanged);
+      client.current?.dispose();
+    };
+  }, [attempt]);
   useEffect(() => {
     if (!account || isRD) return;
     let version = 0;
@@ -254,6 +294,7 @@ export default function CareConnection({ activePage = true, onBack, backLabel="B
         })}</ul>}
       </div>
     </>}
+    {unavailable && <button type="button" className="primary-button" onClick={retryConnection}>Retry connection</button>}
     {message && <p className="care-status" role="status" aria-live="polite">{message}</p>}
   </section>;
 }

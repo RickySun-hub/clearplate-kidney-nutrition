@@ -66,21 +66,33 @@ export function createJournalClient({ request, account, validate }) {
     return days;
   }
 
-  function remember(owner_id, updated_at, record, partitioned, scope) {
+  function remember(owner_id, updated_at, record, partitioned, scope, preview = false) {
     const row = { owner_id, updated_at, record: immutableJournal(record) };
     if (scope && Object.keys(scope.remaining).length) row.scope = immutableJournal(scope);
-    baseline = { ...row, partitioned };
+    const next = { ...row, partitioned };
+    if (!preview) baseline = next;
+    else {
+      const before = baseline, stamp = generation;
+      // The user can open another editor or save while the read is in flight.
+      // A preview cannot become the save baseline until the caller accepts it.
+      row.accept = () => {
+        assertOwner(owner_id);
+        if (stamp !== generation || baseline !== before) throw conflict();
+        baseline = next;
+        return () => { if (baseline === next && stamp === generation) baseline = before; };
+      };
+    }
     return row;
   }
 
-  async function load(owner, own, selection, retry = true) {
+  async function load(owner, own, selection, retry = true, preview = false) {
     const actor = account()?.id;
     assertOwner(actor);
     const header = await rpc(own ? 'own' : 'read', { owner });
     assertOwner(actor);
     if (!header) {
       if (!own) throw Error('This record is no longer shared with your account.');
-      baseline = undefined;
+      if (!preview) baseline = undefined;
       return null;
     }
     if (header.owner_id !== owner || !header.updated_at) unexpected();
@@ -92,7 +104,7 @@ export function createJournalClient({ request, account, validate }) {
       try {
         days = await readDays(actor, owner, header.updated_at, selected);
       } catch (error) {
-        if (error.code === 'record_conflict' && retry) return load(owner, own, selection, false);
+        if (error.code === 'record_conflict' && retry) return load(owner, own, selection, false, preview);
         throw error;
       }
       assertOwner(actor);
@@ -105,7 +117,7 @@ export function createJournalClient({ request, account, validate }) {
       record = own ? header.record : { profile, entries, dayRecords };
     }
     record = validate(record, { partitioned: true });
-    if (own) return remember(owner, header.updated_at, record, header.storageVersion === 2, scope);
+    if (own) return remember(owner, header.updated_at, record, header.storageVersion === 2, scope, preview);
     return { owner_id: owner, updated_at: header.updated_at, record };
   }
 
@@ -146,9 +158,12 @@ export function createJournalClient({ request, account, validate }) {
     const saved = await rpc('save', { owner, version, patch });
     assertOwner(owner);
     if (saved?.conflict) {
-      const current = await load(owner, true);
-      if (current && samePendingRecord(current.record, record)) return current;
-      throw conflict();
+      const current = await load(owner, true, undefined, true, true);
+      if (current && samePendingRecord(current.record, record)) {
+        current.accept();
+        return current;
+      }
+      throw Object.assign(conflict(), { latest: current });
     }
     if (saved?.owner_id !== owner || saved.storageVersion !== 2 || !saved.updated_at) unexpected();
     return remember(owner, saved.updated_at, record, true,
@@ -156,7 +171,7 @@ export function createJournalClient({ request, account, validate }) {
   }
   return {
     usesDailyStorage: () => Boolean(baseline?.partitioned && baseline.owner_id === account()?.id),
-    own: selection => load(account()?.id, true, selection),
+    own: (selection, preview = false) => load(account()?.id, true, selection, true, preview),
     read: (id, selection) => load(id, false, selection),
     shared: () => rpc('list'),
     expand,

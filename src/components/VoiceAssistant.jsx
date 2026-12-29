@@ -1,5 +1,6 @@
+import { useEditorGuard } from '../hooks/useEditorGuard';
 import { useVoiceAvailability } from '../hooks/useVoiceAvailability';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { parseNutrientValues, formatAmount } from '../utils/nutrition';
 import './VoiceAssistant.css';
 import { MEALS, dueMeals, nextMeal, mealQuestion, conversationText } from '../utils/mealConversation.js';
@@ -9,7 +10,7 @@ import { recordingToWav } from '../utils/voiceAudio';
 import { transcriptAfterInterpretation } from '../utils/voiceTranscript.js';
 import { createUsdaSelection, portionDescription } from '../utils/usdaSelection.js';
 const emptyNutrients = { calories: '', protein: '', sodium: '', potassium: '', phosphorus: '' };
-export default function VoiceAssistant({ usualEntries, recipes = [], recipeDetails = {}, profile = {}, recipe = null, details = null, accessToken = null, autoStart = false, fullScreen = false, logOnly = false, entries = [], date, mealReviews = {}, onReviewMeal, onSignIn, onClose, onSaveMeal, onAddFood }) {
+export default function VoiceAssistant({ closeGuard, usualEntries, recipes = [], recipeDetails = {}, profile = {}, recipe = null, details = null, accessToken = null, autoStart = false, fullScreen = false, logOnly = false, entries = [], date, mealReviews = {}, onReviewMeal, onSignIn, onClose, onSaveMeal, onAddFood }) {
   const [mode,setMode]=useState(logOnly ? 'log' : 'choose');
   const [meal, setMeal] = useState(() => nextMeal(entries, mealReviews, date));
   const [conversation, setConversation] = useState([]);
@@ -84,6 +85,12 @@ export default function VoiceAssistant({ usualEntries, recipes = [], recipeDetai
     finally { if (alive.current && generation.current === sessionGeneration && searchVersion.current === version) setSearching(false); }
   }
   const recorder = useRef(null), stream = useRef(null), timer = useRef(null), alive = useRef(true), cancelled = useRef(false), sendRequested = useRef(false), saving = useRef(false), generation = useRef(0);
+  const guard = useEditorGuard({
+    busy: saving.current,
+    dirty: Boolean(draft || transcript.trim() || recording || conversation.some(turn => turn.role === 'user')),
+    message: 'Discard this unsaved food conversation?',
+  });
+  useImperativeHandle(closeGuard, () => guard);
   const steps = Array.isArray(details?.steps) ? details.steps.filter(item => typeof item === 'string') : [];
   useEffect(() => { setStep(0); }, [recipe?.id]);
   useEffect(() => {

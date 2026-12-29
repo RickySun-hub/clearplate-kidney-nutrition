@@ -140,3 +140,19 @@ test('usual foods use full history only on request without replacing a partial e
   await client.save(row.record, row.updated_at, row.scope);
   assert.deepEqual(calls.at(-1).payload.patch, { days: {} });
 });
+
+test('a newer preview retains the expanded month and cannot replace an intervening save or another account', async () => {
+  const state = fixture(), { client } = state;
+  const current = await client.own({ recent: today });
+  const preview = await client.own({ recent: today, months: [earlier.slice(0, 7)] }, true);
+  assert.equal(preview.record.entries.length, 4);
+  assert.deepEqual(Object.keys(preview.scope.remaining), [older]);
+  await client.save(current.record, current.updated_at, current.scope);
+  assert.throws(() => preview.accept(), /Another device/);
+  const other = await client.own({ recent: today }, true);
+  state.owner = 'other';
+  assert.throws(() => other.accept(), /Account changed/);
+  state.owner = 'owner';
+  client.clear();
+  assert.throws(() => other.accept(), /Another device/);
+});

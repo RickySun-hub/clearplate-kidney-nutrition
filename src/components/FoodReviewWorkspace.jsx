@@ -1,3 +1,4 @@
+import { useEditorGuard } from '../hooks/useEditorGuard';
 import { useEffect, useRef, useState } from 'react';
 import { compressLabelPhoto } from '../utils/labelPhoto.js';
 import { NUTRIENTS } from '../utils/nutrientCatalog.js';
@@ -81,9 +82,31 @@ function ReviewDecision({ busy, mergeId, onMergeId, onDecide }) {
   </>;
 }
 
+const queues = { mine: 'My submissions', reply: 'Needs my reply', reviewed: 'Reviewed', pending: 'To review', waiting: 'Waiting for a reply' };
+const assignedQueue = queue => ['pending', 'waiting'].includes(queue);
+
+async function fetchPage(client, queue = 'auto', after = null) {
+  try {
+    const result = await client.foodReview('page', { queue, after });
+    if (!Array.isArray(result?.rows) || !Object.hasOwn(queues, result.queue) || !result.counts)
+      throw Error('Could not read this page. Refresh to try again.');
+    return result;
+  } catch (error) {
+    if (error.code !== 'page_unavailable') throw error;
+    // During a staggered rollout the original endpoint still enforces roles.
+    const { reviewer } = await client.foodReview('status');
+    return { reviewer, queue:reviewer ? 'pending' : 'mine', legacy:true, rows:await client.foodReview('list') };
+  }
+}
+
 export default function FoodReviewWorkspace({ client, onBack, backLabel = 'Back to Today', onAddFood, initialBarcode = '' }) {
   const [access, setAccess] = useState(null);
-  const [rows, setRows] = useState([]);
+  const [cursors, setCursors] = useState([]);
+  const rows = access?.rows || [];
+  const assigned = access?.reviewer && assignedQueue(access.queue);
+  const queueHeading = useRef(null);
+  const formHeading = useRef(null);
+  const [dirty, setDirty] = useState(false);
   const [matches, setMatches] = useState([]);
   const [draft, setDraft] = useState(() => blank(initialBarcode));
   const [photo, setPhoto] = useState('');
@@ -97,7 +120,11 @@ export default function FoodReviewWorkspace({ client, onBack, backLabel = 'Back 
   const [recording, setRecording] = useState(null);
   const locked = useRef(false);
   const mounted = useRef(false);
-  const reviewing = Boolean(selected && access?.reviewer);
+  const reviewing = Boolean(selected && assigned);
+  const guard = useEditorGuard({ dirty, busy: busy || photoBusy, message: 'Discard your unsaved submission changes?' });
+  useEffect(() => {
+    if (selected) formHeading.current?.focus();
+  }, [selected]);
 
   async function rpc(action, payload = {}) {
     if (!client?.foodReview) throw Error('Food submissions are not enabled in this workspace. Your food journal is still available.');
@@ -115,38 +142,35 @@ export default function FoodReviewWorkspace({ client, onBack, backLabel = 'Back 
     }
   }
   function clearSelection() {
-    setSelected(null); setDraft(blank()); setPhoto(''); setMergeId('');
+    setDirty(false); setSelected(null); setDraft(blank()); setPhoto(''); setMergeId('');
   }
-  async function reload() {
-    const status = await rpc('status');
-    if (!mounted.current) return;
-    if (status.reviewer !== access?.reviewer) {
-      setRows([]); clearSelection();
+  async function reload(queue = access?.queue || 'auto', history = [], focus = false) {
+    let result;
+    try { result = await fetchPage(client, queue, history.at(-1)); }
+    catch (problem) {
+      if (mounted.current) { setAccess(null); setCursors([]); if (selected) clearSelection(); }
+      throw problem;
     }
-    setAccess(status);
-    const next = await rpc('list');
-    if (mounted.current) setRows(next);
+    if (!mounted.current) return;
+    if (access && access.reviewer !== result.reviewer) clearSelection();
+    setAccess(result);
+    setCursors(history);
+    if (focus) queueHeading.current?.focus();
   }
   useEffect(() => {
     let current = true;
     mounted.current = true;
-    // Do not expose an editor until the role and queue have both been read.
-    async function start() {
-      try {
-        const status = await rpc('status');
-        if (!current) return;
-        const queue = await rpc('list');
-        if (current) { setAccess(status); setRows(queue); }
-      } catch (problem) { if (current) setError(problem.message); }
-    }
-    void start();
+    setAccess(null); setCursors([]);
+    fetchPage(client).then(page => {
+      if (current) setAccess(page);
+    }).catch(problem => { if (current) setError(problem.message); });
     return () => { current = false; mounted.current = false; };
   }, [client]);
 
   async function openSubmission(row) {
     const image = row.hasPhoto ? (await rpc('photo', { id: row.id, version: row.version })).photo : row.photo;
     if (!mounted.current) return;
-    setSelected(row); setDraft(row.food); setPhoto(image || ''); setMergeId('');
+    setDirty(false); setSelected(row); setDraft(row.food); setPhoto(image || ''); setMergeId('');
   }
   async function changeSubmission(action, reason) {
     const version = selected ? { id: selected.id, version: selected.version } : {};
@@ -162,7 +186,7 @@ export default function FoodReviewWorkspace({ client, onBack, backLabel = 'Back 
     setNotice(action === 'submit'
       ? 'Submitted for review. This food is not in the shared library yet.'
       : 'Review saved. Existing food history was not changed.');
-    await reload();
+    await reload(action === 'submit' ? 'mine' : access.queue);
   }
   async function preparePhoto(file) {
     setPhoto('');
@@ -207,11 +231,11 @@ export default function FoodReviewWorkspace({ client, onBack, backLabel = 'Back 
     </li>)}</ul>
     {recording && onAddFood && <RecordReviewedFood key={recording.id} row={recording} busy={busy}
       onSave={item => run(() => recordFood(item))} onCancel={() => setRecording(null)} />}
-    <form onSubmit={event => {
+    <form onChangeCapture={() => setDirty(true)} onSubmit={event => {
       event.preventDefault();
       if (!reviewing && access) void run(() => changeSubmission('submit'));
     }}>
-      <h2>{selected ? 'Review food submission' : 'Submit a new food'}</h2>
+      <h2 ref={formHeading} tabIndex={-1}>{reviewing ? 'Review food submission' : selected ? 'Update my submission' : 'Submit a new food'}</h2>
       <p>Assigned reviewers can see the label and optional photo. Approved food details enter the shared library. Photos stay with the submission. Include only packaging and remove names, faces and prescriptions.</p>
       <LabelFields draft={draft} onChange={setDraft} disabled={busy || !access} />
       {!reviewing && <label>Nutrition label photo (JPEG/PNG/WebP, up to 20 MB, compressed on this device)
@@ -226,23 +250,35 @@ export default function FoodReviewWorkspace({ client, onBack, backLabel = 'Back 
       {photo && <>
         {!reviewing && <p>Check that the numbers in this preview are readable before submitting.</p>}
         <img className="label-photo-preview" src={photo} alt="Submitted nutrition label" />
-        {!reviewing && <button type="button" disabled={busy} onClick={() => setPhoto('')}>Remove photo</button>}
+        {!reviewing && <button type="button" disabled={busy} onClick={() => { setDirty(true); setPhoto(''); }}>Remove photo</button>}
       </>}
       {reviewing
         ? <ReviewDecision key={selected.id} busy={busy} mergeId={mergeId} onMergeId={setMergeId}
           onDecide={(action, reason) => run(() => changeSubmission(action, reason))} />
         : <button className="primary-button" disabled={busy || !access}>Submit for review</button>}
-      {selected && <button type="button" disabled={busy} onClick={clearSelection}>Cancel selection</button>}
+      {selected && <button type="button" disabled={busy} onClick={() => { if (guard.canClose()) clearSelection(); }}>Cancel selection</button>}
     </form>
     <section>
-      <h2>{access?.reviewer ? 'Review queue' : 'My submissions'}</h2>
-      <p>{access?.reviewer ? 'Up to 100 oldest pending submissions. Refresh after reviewing to load the next items.' : 'Your 100 most recent submissions.'}</p>
-      <button disabled={busy} onClick={() => run(reload)}>Refresh</button>
+      <h2 tabIndex={-1} ref={queueHeading}>Submissions</h2>
+      {access?.legacy && <p role="status">Limited list available. Refresh later to see all submissions.</p>}
+      {access?.counts && <div className="food-queue-actions" role="group" aria-label="Submission lists">
+        {Object.entries(queues).filter(([key]) => access.reviewer || !assignedQueue(key)).map(([key,label]) =>
+          <button key={key} type="button" aria-pressed={access.queue === key} disabled={busy || !!selected}
+            onClick={() => run(() => reload(key))}>{label} ({access.counts[key]})</button>)}
+      </div>}
+      <div className="food-queue-actions">
+        <button type="button" disabled={busy || !!selected} onClick={() => run(() => reload())}>Refresh</button>
+        {cursors.length > 0 && <button type="button" disabled={busy || !!selected}
+          onClick={() => run(() => reload(access.queue, cursors.slice(0,-1), true))}>Previous page</button>}
+        {access?.next && <button type="button" disabled={busy || !!selected}
+          onClick={() => run(() => reload(access.queue, [...cursors, access.next], true))}>Next page</button>}
+      </div>
+      {access && <p role="status">{rows.length ? queues[access.queue] + ' · Page ' + (cursors.length + 1) : 'No submissions in this list.'}</p>}
       {rows.map(row => <article key={row.id}>
         <h3>{row.food.name}</h3>
         <p>{row.status} · {row.review_note || 'Awaiting review'}</p>
-        {(row.status === 'needs-info' || (access?.reviewer && row.status === 'pending')) &&
-          <button disabled={busy} onClick={() => run(() => openSubmission(row))}>Open submission</button>}
+        {(row.status === 'needs-info' || (assigned && row.status === 'pending')) &&
+          <button type="button" disabled={busy || !!selected} onClick={() => { if (guard.canClose()) run(() => openSubmission(row)); }}>Open submission</button>}
       </article>)}
     </section>
   </main>;

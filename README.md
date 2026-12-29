@@ -63,7 +63,7 @@ TEST_LEGACY=read pnpm test:care
 TEST_LEGACY=1 pnpm test:care
 ```
 
-For the module outage and retry checks, run `TEST_PORT=4318 pnpm test:resilience` against the production build. For production bundle checks, serve the build with `pnpm preview --port 4318 --strictPort` and set `TEST_PORT=4318` for each browser command. For the standalone preview smoke check, use `TEST_PRODUCTION=1 TEST_PORT=4318 node scripts/browser-preview.mjs`. `CHROME_CHANNEL` selects the installed browser channel. These checks do not verify a deployed service, real email delivery, provider sign-in, transcription or clinical content.
+The release gate also runs `scripts/browser-navigation.mjs`, `scripts/browser-recovery.mjs` and `scripts/browser-resilience.mjs` against the production build. To repeat a single suite, use `TEST_PRODUCTION=1 TEST_PORT=4318 node scripts/browser-recovery.mjs` or the corresponding script. For production bundle checks, serve the build with `pnpm preview --port 4318 --strictPort` and set `TEST_PORT=4318` for each browser command. For the standalone preview smoke check, use `TEST_PRODUCTION=1 TEST_PORT=4318 node scripts/browser-preview.mjs`. `CHROME_CHANNEL` selects the installed browser channel. These checks do not verify a deployed service, real email delivery, provider sign-in, transcription or clinical content.
 
 ## Historical material
 

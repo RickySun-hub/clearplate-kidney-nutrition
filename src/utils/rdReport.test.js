@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateDeviceReport } from './rdReport.js';
+import { encodeDeviceReport, checkReportSize, REPORT_BYTE_LIMIT, validateDeviceReport } from './rdReport.js';
 test('device report validation rejects unsupported schemas and negative nutrients', () => {
   assert.throws(() => validateDeviceReport({ schema: 'other', version: 1, rows: [] }));
   assert.throws(() => validateDeviceReport({ schema: 'clearplate-device-report', version: 1, rows: [{ date: '2026-10-04', name: 'Food', servings: 1, nutrients: { iron: -1 } }] }));
@@ -46,4 +46,49 @@ test('both export formats honor the selected nutrients and omit conversations by
   assert.match(reportCsv(words), /Personal message/);
   assert.equal(words.mealReviews['2026-10-04'].Lunch.conversation[0].content, 'Personal message');
   assert.deepEqual(createDeviceReport({ ...options, selected: [] }).rows[0].nutrients, {});
+});
+
+test('long multiday reports share duplicate conversations, preserve every word and reject invalid references', () => {
+  const turns = Array.from({ length: 120 }, () => ({ role: 'user', source: 'typed', at: '2026-12-28T12:00:00Z', content: '午餐'.repeat(500) }));
+  const dates = ['2026-12-28', '2026-12-29'];
+  const rows = Array.from({ length: 24 }, (_, i) => ({
+    date: dates[i % 2], name: 'Food ' + i, servings: 1, nutrients: { protein: 2 }, conversation: turns,
+  }));
+  const report = { schema: 'renalsync-device-report', version: 1, rows,
+    mealReviews: Object.fromEntries(dates.map(date => [date, { Lunch: { status: 'reviewed', conversation: turns } }])) };
+  const small = JSON.parse(encodeDeviceReport({ ...report, rows: rows.slice(0, 2) }));
+  assert.equal(small.version, 1);
+  assert.deepEqual(validateDeviceReport(small).rows[0].conversation, turns);
+  const encoded = encodeDeviceReport(report);
+  assert.ok(Buffer.byteLength(encoded) < REPORT_BYTE_LIMIT);
+  const compact = JSON.parse(encoded);
+  assert.equal(compact.version, 2);
+  assert.equal(compact.conversations.length, 1);
+  assert.equal(compact.mealReviews[dates[0]].Lunch.conversationIndex, 0);
+  assert.equal(validateDeviceReport(compact).rows.length, 24);
+  assert.deepEqual(validateDeviceReport(compact).rows.at(-1).conversation, turns);
+  for (const index of [-1, 1, 0.5, '0', null]) {
+    compact.rows[0].conversationIndex = index;
+    assert.throws(() => validateDeviceReport(compact), /invalid conversation reference/);
+  }
+  compact.rows[0].conversationIndex = 0;
+  compact.conversations[0][0].source = 'unexpected';
+  assert.throws(() => validateDeviceReport(compact), /invalid conversation/);
+});
+
+test('report byte and row limits are identical before download and in preview', () => {
+  const report = { schema: 'renalsync-device-report', version: 1, rows: [], padding: '测试' };
+  report.padding += 'a'.repeat(REPORT_BYTE_LIMIT - Buffer.byteLength(JSON.stringify(report)));
+  assert.doesNotThrow(() => checkReportSize(REPORT_BYTE_LIMIT));
+  assert.equal(Buffer.byteLength(encodeDeviceReport(report)), REPORT_BYTE_LIMIT);
+  report.padding += 'a';
+  assert.throws(() => checkReportSize(REPORT_BYTE_LIMIT + 1), /5 MiB/);
+  assert.throws(() => encodeDeviceReport(report), /5 MiB/);
+  delete report.padding;
+  const row = { date: '2026-12-28', name: 'Sample', servings: 1, nutrients: {} };
+  report.rows = Array(10000).fill(row);
+  assert.equal(JSON.parse(encodeDeviceReport(report)).rows.length, 10000);
+  report.rows.push(row);
+  assert.throws(() => encodeDeviceReport(report), /10,000/);
+  assert.throws(() => validateDeviceReport(report), /10,000/);
 });
