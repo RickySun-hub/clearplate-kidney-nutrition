@@ -30,7 +30,9 @@ export function createFoodGuide({recipes=[],details={},getContext=()=>({}),fetch
    return remember({...usdaFoodSnapshot(food,portion),sourceDescription:'USDA food candidate; save only after the user confirms the matched food and personal portion'});
   }
   if(name==='usual_foods'){
-   const {entries=[]}=getContext();const seen=new Set();const recent=[];
+   const context = getContext();
+   const entries = context.usualEntries ? await context.usualEntries() : context.entries || [];
+   const seen=new Set();const recent=[];
    for(const entry of [...entries].reverse()){
     const raw=entry.source==='custom'?entry.customFood:recipes.find(r=>r.id===entry.recipeId);if(!raw?.name||seen.has(raw.name))continue;seen.add(raw.name);
     if (raw.recipeCustomization && !foldedVoiceRecipe(entry)) {

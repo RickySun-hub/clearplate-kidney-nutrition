@@ -306,18 +306,19 @@ export function createCareCloud(config, fetcher = fetch) {
       catch { throw new Error('Signed out on this device. Cloud logout could not be confirmed.'); }
       if (!response.ok) throw new Error('Signed out on this device. Cloud logout could not be confirmed.');
     },
-    async own() {
-      if (journal) return journal.own();
+    expandJournal: (months, version, scope) => enableJournal().expand(months, version, scope),
+    async own(selection) {
+      if (journal) return journal.own(selection);
       const owner=account();if(!owner)throw new Error('Please sign in again.');
       const rows=await request(`/rest/v1/care_records?owner_id=eq.${owner.id}&select=owner_id,record,updated_at`);
       if(!Array.isArray(rows)||rows.length>1)throw new Error('Unexpected cloud record.');
       if(!rows.length)return null;
       if (rows[0]?.owner_id !== owner.id || typeof rows[0]?.updated_at !== 'string') throw Error('Unexpected cloud record.');
-      if (rows[0]?.record?.storageVersion === 2) return enableJournal().own();
+      if (rows[0]?.record?.storageVersion === 2) return enableJournal().own(selection);
       return {...rows[0],record:validateCareRecord(rows[0].record)};
     },
-    async save(record, expectedVersion) {
-      if (saveDaily()) return journal.save(record, expectedVersion);
+    async save(record, expectedVersion, scope) {
+      if (saveDaily()) return journal.save(record, expectedVersion, scope);
       const snapshot=validateCareRecord(record),owner=account();if(!owner)throw new Error('Please sign in again.');
       const updated_at=new Date(Math.max(Date.now(),Date.parse(expectedVersion||'')+1||0)).toISOString();
       const rows=expectedVersion===null
@@ -351,9 +352,9 @@ export function createCareCloud(config, fetcher = fetch) {
         return { owner_id, updated_at, profile: { name: typeof label === 'string' ? label.trim().slice(0, 200) : '' } };
       });
     },
-    async read(ownerId) {
+    async read(ownerId, selection) {
       if (!isAccountId(ownerId)) throw new Error('Invalid patient account ID.');
-      if (journal) return journal.read(ownerId);
+      if (journal) return journal.read(ownerId, selection);
       // Request only logged fields, even when the server predates journal_action.
       const columns = 'owner_id,updated_at,profile:record->profile,entries:record->entries,days:record->dayRecords,format:record->storageVersion';
       const rows = await request('/rest/v1/care_records?owner_id=eq.' + ownerId + '&select=' + columns);
@@ -361,7 +362,7 @@ export function createCareCloud(config, fetcher = fetch) {
       if (!rows.length) throw new Error('This record is no longer shared with your account.');
       if (rows.length !== 1 || rows[0]?.owner_id !== ownerId || typeof rows[0].updated_at !== 'string') throw new Error('Cloud returned an unexpected record.');
       const { owner_id, updated_at, format, profile, entries, days } = rows[0];
-      if (format === 2) return enableJournal().read(ownerId);
+      if (format === 2) return enableJournal().read(ownerId, selection);
       return { owner_id, updated_at, record: validateCareRecord({ profile, entries, dayRecords: days, storageVersion: format }) };
     },
   };

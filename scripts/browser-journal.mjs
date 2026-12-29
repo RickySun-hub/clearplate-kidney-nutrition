@@ -104,14 +104,15 @@ try {
     await page.getByText('rice result').waitFor();
     await page.keyboard.press('Escape');
     await button(page, 'History').click();
-    await page.locator('[role=gridcell][aria-pressed=true][aria-label*="Review recorded nutrition"]').waitFor();
+    const grid = page.getByRole('grid');
+    await grid.getByRole('button', { pressed: true, name: /Review recorded nutrition/ }).waitFor();
     await button(page, 'Next month').click();
-    await page.getByRole('gridcell').first().click();
+    await grid.getByRole('button').first().click();
     assert.equal(await page.locator('.fluid-tracker button').count(), 0);
     await button(page, 'Previous month').click();
     if (yesterday.slice(0, 7) !== today.slice(0, 7)) await button(page, 'Previous month').click();
     const label = new Date(yesterday + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
-    await page.locator('[role=gridcell]').filter({ visible: true }).and(page.getByLabel(new RegExp(label))).click();
+    await grid.getByRole('button', { name: new RegExp(label) }).click();
     await button(page, 'Confirm food and drinks for this day').click();
     await button(page, 'Reopen this day').waitFor();
     assert.equal(state.data.dayRecords[yesterday].profile, undefined);
@@ -129,8 +130,63 @@ try {
     assert.equal(state.data.entries.length, 1);
     assert.deepEqual(savedVolumes(state), [150]);
     assert.equal(state.data.dayRecords[today].fluids[0].entryId, undefined);
+    // After removing the food, today must remain selectable as a drinks-only day.
+    await button(page, 'History').click();
+    await grid.getByRole('button', { name: /Drinks only/, pressed: true }).waitFor();
+    assert.equal(await page.locator('.history-nutrition-card').count(), 0);
+    assert.match(await page.locator('.fluid-tracker').innerText(), /150 mL/);
+    assert.equal(await grid.locator('button[aria-current="date"]').count(), 1);
+    await grid.getByRole('button', { pressed: true }).press('ArrowLeft');
+    await page.locator('.history-calendar-day:focus[aria-pressed=true]').waitFor();
+    assert.match(await grid.getByRole('button', { pressed: true }).getAttribute('aria-label'), new RegExp(label));
+    await button(page, 'Reopen this day').waitFor();
+    await button(page.locator('main'), 'Today').click();
+    await grid.getByRole('button', { pressed: true, name: /Drinks only/ }).waitFor();
     await state.close();
     console.log('PASS late USDA results, limits, future dates, past confirmation, linked drinks');
+  }
+  {
+    const state = await setup();
+    state.data.entries = [{ ...state.data.entries[0], date: '2024-01-31' }];
+    state.data.dayRecords = {};
+    const page = await state.open();
+    await button(page, 'History').click();
+    const grid = page.getByRole('grid');
+    const selected = grid.getByRole('button', { pressed: true });
+    const checkDate = async (date, keyboard = false) => {
+      await page.locator('#history-report-title').filter({ hasText: date }).waitFor();
+      assert.ok((await selected.getAttribute('aria-label')).includes(date));
+      assert.equal(await grid.locator('button[tabindex="0"]').count(), 1);
+      if (keyboard) assert.ok(await selected.evaluate(el => document.activeElement === el));
+    };
+    await checkDate('January 31');
+    await button(page, '150 mL').click();
+    const amount = page.getByRole('spinbutton', { name: 'Amount' });
+    await amount.fill('175');
+    page.once('dialog', dialog => dialog.dismiss());
+    await button(page, 'Next month').click();
+    await checkDate('January 31');
+    assert.equal(await amount.inputValue(), '175');
+    page.once('dialog', dialog => dialog.accept());
+    await button(page, 'Next month').click();
+    await checkDate('February 29');
+    assert.equal(await grid.getByRole('button').count(), 29);
+    await selected.press('ArrowRight');
+    await checkDate('March 1', true);
+    await selected.press('Home');
+    await checkDate('February 25', true);
+    await selected.press('End');
+    await checkDate('March 2', true);
+    await selected.press('ArrowUp');
+    await checkDate('February 24', true);
+    await selected.press('ArrowDown');
+    await checkDate('March 2', true);
+    await selected.press('PageUp');
+    await checkDate('February 2', true);
+    await selected.press('PageDown');
+    await checkDate('March 2', true);
+    await state.close();
+    console.log('PASS leap month, report dates, arrow keys, week and month navigation');
   }
   {
     const state = await setup(), page = await state.open();

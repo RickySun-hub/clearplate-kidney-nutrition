@@ -11,9 +11,9 @@ const foodReadback = food => {
   const estimate = matched.matchType === 'unspecified' ? 'USDA unspecified-food estimate' : matched.method === 'recipe-estimate' ? 'unchanged recipe estimate' : 'source-based estimate';
   return `${matched.name}: ${matched.servingDescription || food.portion} (${estimate})`;
 };
-export default function LiveVoice({accessToken,meal,mode='log',recipes=[],recipeDetails={},entries=[],date,profile={},conversation=[],autoStart=false,immersive=false,disabled=false,onReview,onBusy,onSaveMeal,onPreferences}) {
+export default function LiveVoice({usualEntries,accessToken,meal,mode='log',recipes=[],recipeDetails={},entries=[],date,profile={},conversation=[],autoStart=false,immersive=false,disabled=false,onReview,onBusy,onSaveMeal,onPreferences}) {
   const discovery=isDiscoveryMode(mode);
-  const context=useRef({entries,date,profile});context.current={entries,date,profile};
+  const context=useRef({entries,date,profile,usualEntries});context.current={entries,date,profile,usualEntries};
   const [cooking,setCooking]=useState(null);
   const [manualSaving,setManualSaving]=useState(false);
   const manualLock=useRef(false);

@@ -8,7 +8,6 @@
 .workspace-return { padding: 12px 24px; background: #f4f8f5; display: flex; gap: 12px; align-items: center; }
 @media(max-width:600px) { .fluid-tracker {padding:14px;} .fluid-tracker header,.fluid-tracker li {align-items:flex-start;flex-direction:column;} }
 
-.history-calendar-values small { white-space: normal; }
 .meal-group-totals { flex-wrap: wrap; }
 .barcode-lookup{margin:16px 0;padding:16px;border:1px solid #ccd9d4;border-radius:12px;background:#f5f9f7;display:grid;gap:10px}.barcode-lookup p{margin:0;font-size:13px;line-height:1.5}.barcode-camera video{width:100%;max-height:240px;background:#152620;border-radius:8px;object-fit:cover}.barcode-result{padding:12px;background:white;border-radius:8px;display:grid;gap:8px}.barcode-lookup input{min-width:0;width:100%}
 .barcode-lookup button{border:1px solid #b8ccc2;border-radius:8px;padding:10px 12px;background:white;color:#254b40;font:inherit;cursor:pointer}.barcode-lookup button:disabled{opacity:.6;cursor:default}.barcode-lookup input{border:1px solid #b8ccc2;border-radius:8px;padding:10px 12px;font:inherit;background:white}.barcode-lookup label{display:grid;gap:6px}

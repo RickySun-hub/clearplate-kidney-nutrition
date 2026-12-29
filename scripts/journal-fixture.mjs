@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { localDateKey } from '../src/utils/nutrition.js';
+import { applyJournalPatch, splitJournal, packJournalPatch, unpackJournalPatch } from '../src/utils/journalStore.js';
 import { daySignature } from '../src/utils/recording.js';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const url = 'http://127.0.0.1:' + (process.env.TEST_PORT || '4317');
@@ -23,10 +24,10 @@ const base = { profile, entries: [entry, { ...entry, id: 'p', date: yesterday }]
 const button = (page, name) => page.getByRole('button', { name, exact: typeof name === 'string' });
 const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome' });
 const errors = [];
-async function setup() {
+async function setup({ daily = false } = {}) {
   const context = await browser.newContext({ viewport: { width: 1024, height: 880 }, timezoneId: 'America/Los_Angeles', serviceWorkers: 'block' });
   const state = { context, offline: new Set(), revision: '2026-10-01T12:00:00Z', data: structuredClone(base),
-    reads: 0, settings: 0, verified: [], searches: [], unexpected: [] };
+    pages: [], changes: [], reads: 0, settings: 0, verified: [], searches: [], unexpected: [] };
   await context.addInitScript(({ storageKey, value }) => {
     if (!localStorage.getItem(storageKey)) localStorage.setItem(storageKey, value);
     window.micRequests = 0;
@@ -42,7 +43,7 @@ async function setup() {
     const page = request.frame().page();
     const ok = json => route.fulfill({ json });
     if (u.origin === url) {
-      if (path === '/api/care-config') return ok({ configured: true, url: fake, publishableKey: 'sb_publishable_synthetic' });
+      if (path === '/api/care-config') return ok({ configured: true, url: fake, journalV2: daily, publishableKey: 'sb_publishable_synthetic' });
       if (path === '/api/fdc-search') {
         const q = u.searchParams.get('q'); state.searches.push(q);
         if (q === 'banana') await new Promise(resolve => { state.completeBanana = resolve; });
@@ -65,6 +66,29 @@ async function setup() {
       if (state.pauseVerification) await new Promise(resolve => { state.resumeVerification = resolve; });
       if (auth === 'Bearer fixture-unverified') return route.fulfill({status: 503, json: {}});
       return ok({ id, email: 'fixture@example.invalid' });
+    }
+    if (daily && path.endsWith('/journal_action')) {
+      assert.equal(id, owner);
+      const { action, payload } = request.postDataJSON();
+      const header = { owner_id: id, updated_at: state.revision, storageVersion: 2 };
+      const { profile, order, library, days } = packJournalPatch(splitJournal(state.data));
+      if (action === 'own' || action === 'read') {
+        const sizes = Object.fromEntries(Object.entries(days).map(([date, doc]) => [date, JSON.stringify(doc).length]));
+        return ok({ ...header, profile, order, library, sizes });
+      }
+      if (payload.version !== state.revision) return ok({ conflict: true });
+      if (action === 'days') {
+        state.pages.push(payload.dates);
+        if (state.pausePage) await state.pausePage();
+        if (state.rejectPage) return route.fulfill({ status: 503, json: {} });
+        return ok({ ...header, days: Object.fromEntries(payload.dates.map(date => [date, days[date]])) });
+      }
+      assert.equal(action, 'save');
+      if (state.offline.has(page)) return route.fulfill({ status: 503, json: {} });
+      state.changes.push(Object.keys(payload.patch.days));
+      state.data = applyJournalPatch(state.data, unpackJournalPatch(payload.patch));
+      state.revision = new Date(Date.parse(state.revision) + 1000).toISOString();
+      return ok({ ...header, updated_at: state.revision });
     }
     if (path.endsWith('/care_records')) {
       if (request.method() === 'GET') {

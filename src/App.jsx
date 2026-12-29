@@ -1,4 +1,5 @@
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazySection, useSectionNavigation } from './components/LazySection';
+import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, CalendarDays, History, Info, Settings2 } from 'lucide-react';
 import AuthLanding from './components/AuthLanding';
 import CareConnection from './components/CareConnection';
@@ -19,23 +20,23 @@ import { patientPageFromHash, writePatientPage, openWorkspacePage, workspaceRetu
 import { profileForStorage } from './utils/profile';
 import { captureRDInvitation } from './utils/rdAccess';
 
-const TodayView = lazy(() => import('./components/TodayView'));
-const VoiceAssistant = lazy(() => import('./components/VoiceAssistant'));
-const VoiceLogDrawer = lazy(() => import('./components/VoiceLogDrawer'));
-const CustomFoodModal = lazy(() => import('./components/CustomFoodModal'));
-const FoodReviewWorkspace = lazy(() => import('./components/FoodReviewWorkspace'));
-const HistoryView = lazy(() => import('./components/HistoryView'));
-const Onboarding = lazy(() => import('./components/Onboarding'));
-const ProfileDrawer = lazy(() => import('./components/ProfileDrawer'));
-const RecipeLibrary = lazy(() => import('./components/RecipeLibrary'));
-const RecipeImport = lazy(() => import('./components/RecipeImport'));
-const UsdaFoodModal = lazy(() => import('./components/UsdaFoodModal'));
-const RemoveLinkedDrinkDialog = lazy(() => import('./components/RemoveLinkedDrinkDialog'));
-const RDAccessGate = lazy(() => import('./components/RDAccessGate'));
-const ReviewedRDAccessGate = lazy(() => import('./components/RDAccessGate').then(module => ({ default: module.ReviewedRDAccessGate })));
-const RecipeDetailView = lazy(() => import("./components/RecipeDetailView"));
-const AddMealModal = lazy(() => import("./components/AddMealModal"));
-const EditFoodModal = lazy(() => import("./components/EditFoodModal"));
+const TodayView = lazySection('Today', () => import('./components/TodayView'));
+const VoiceAssistant = lazySection('the voice assistant', () => import('./components/VoiceAssistant'));
+const VoiceLogDrawer = lazySection('the voice log', () => import('./components/VoiceLogDrawer'));
+const CustomFoodModal = lazySection('the food label editor', () => import('./components/CustomFoodModal'));
+const FoodReviewWorkspace = lazySection('Food submissions', () => import('./components/FoodReviewWorkspace'));
+const HistoryView = lazySection('History', () => import('./components/HistoryView'));
+const Onboarding = lazySection('setup', () => import('./components/Onboarding'));
+const ProfileDrawer = lazySection('Profile', () => import('./components/ProfileDrawer'));
+const RecipeLibrary = lazySection('Recipes', () => import('./components/RecipeLibrary'));
+const RecipeImport = lazySection('recipe import', () => import('./components/RecipeImport'));
+const UsdaFoodModal = lazySection('USDA search', () => import('./components/UsdaFoodModal'));
+const RemoveLinkedDrinkDialog = lazySection('the linked drink', () => import('./components/RemoveLinkedDrinkDialog'));
+const RDAccessGate = lazySection('the dietitian workspace', () => import('./components/RDAccessGate'));
+const ReviewedRDAccessGate = lazySection('the dietitian workspace', () => import('./components/RDAccessGate').then(module => ({ default: module.ReviewedRDAccessGate })));
+const RecipeDetailView = lazySection('this recipe', () => import("./components/RecipeDetailView"));
+const AddMealModal = lazySection('the meal editor', () => import("./components/AddMealModal"));
+const EditFoodModal = lazySection('the food editor', () => import("./components/EditFoodModal"));
 
 const detailReturnLabels = {
   today: "today’s meals",
@@ -45,6 +46,8 @@ const detailReturnLabels = {
 const localPreview = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname) && new URLSearchParams(window.location.search).get('preview') === 'local';
 
 export default function App({emailNotice=""}) {
+  const section = useSectionNavigation();
+  const fluidForm = useRef(null);
   const [logoutNotice, setLogoutNotice] = useState('');
   const [connectionGeneration, setConnectionGeneration] = useState(0);
   const [dietitianDemoOpen, setDietitianDemoOpen] = useState(false);
@@ -91,6 +94,7 @@ export default function App({emailNotice=""}) {
   const [careInvites,setCareInvites]=useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
   function resetWorkspace(session) {
+    section.cancel();
     returnClickGuard.reset();
     setOnboardingBusy(false);
     setRemoval(null); setProfileOpen(false); setMealDialog({ open: false });
@@ -123,13 +127,15 @@ export default function App({emailNotice=""}) {
     return rd ? 'dietitian' : undefined;
   }
   const { record, careSession, cloudReady, cloudLoadError, syncStatus, storageError, recovering, drafts,
-    connectSession, persist, retryPending, canSignOut, sessionEpoch, epoch, isCurrent } = useJournalSync({
+    connectSession, persist, needsMonth, withDates, usualEntries, retryPending, canSignOut, sessionEpoch, epoch, isCurrent } = useJournalSync({
       onReset: resetWorkspace, onReady: openWorkspaceForProfile, onNotice: setActionNotice, defaultRole,
     });
   const { profile, entries, dayRecords, customRecipes, customRecipeDetails } = record;
   const pendingCloud = drafts[0];
   const patientReady = cloudReady && profile.accountRole !== 'dietitian' && !needsOnboarding(profile);
-  const catalog = useRecipeLibrary(patientReady, customRecipes, customRecipeDetails);
+  const needsRecipes = ['today', 'recipes', 'recipe-detail'].includes(activeTab) || editingEntry || mealDialog.open
+    || (activeTab === 'history' && entries.some(entry => entry.source === 'recipe'));
+  const catalog = useRecipeLibrary(Boolean(patientReady && needsRecipes), customRecipes, customRecipeDetails);
   const { recipes, recipeDetails, recipesById } = catalog;
   const recipeLibraryReturn = useRef(null);
   useEffect(() => {
@@ -162,8 +168,9 @@ export default function App({emailNotice=""}) {
   };
 
   const addRecipes = async (items, recordedAt) => {
-    const next = appendFoods(entries, items, catalog, today, recordedAt);
-    if (!await persist(profile, next)) return false;
+    const saved = await withDates(items.map(item => item.date || today), (base, save) =>
+      save(base.profile, appendFoods(base.entries, items, catalog, today, recordedAt)));
+    if (!saved) return false;
     setMealDialog({ open: false, recipeId: null, initialMeal: null });
     navigateTo('today');
     if (items.some(item => item.date && item.date !== today)) {
@@ -201,9 +208,12 @@ export default function App({emailNotice=""}) {
 
   const saveEditedEntry = async (updated) => {
     const previous = entries.find(entry => entry.id === updated.id);
-    const nextDays = moveLinkedFluids(dayRecords, previous, updated);
-    const next = entries.map(entry => entry.id === updated.id ? updated : entry);
-    if (!await persist(profile, next, nextDays)) return false;
+    const saved = await withDates([updated.date], (base, save) => {
+      const nextDays = moveLinkedFluids(base.dayRecords, previous, updated);
+      const next = base.entries.map(entry => entry.id === updated.id ? updated : entry);
+      return save(base.profile, next, nextDays);
+    });
+    if (!saved) return false;
     setEditingEntry(null);
     setActionNotice(`Food record saved for ${updated.date}. Check History for records on other dates.${(dayRecords[previous.date]?.fluids || []).some(record => record.entryId === previous.id) ? ' Linked fluid volume is unchanged; update it in Fluid intake if needed.' : ''}`);
     return true;
@@ -214,6 +224,8 @@ export default function App({emailNotice=""}) {
   const openRecipeDetails = (recipeOrEntry, returnTab = "today") => {
     const recipeId = recipeOrEntry.recipeId || recipeOrEntry.id;
     if (!recipeId) return;
+    if (fluidForm.current?.canLeave() === false) return;
+    section.cancel();
     setDetailView({
       recipeId,
       entryId: recipeOrEntry.recipeId ? recipeOrEntry.id : null,
@@ -233,7 +245,13 @@ export default function App({emailNotice=""}) {
     if (!await persist(profile, next)) return false;
   };
 
-  const openWorkspace = (page) => {
+  const openWorkspace = page => {
+    if (page === 'food-submissions') return section.open(FoodReviewWorkspace, () => enterWorkspace(page));
+    return enterWorkspace(page);
+  };
+  const enterWorkspace = (page) => {
+    if (fluidForm.current?.canLeave() === false) return false;
+    section.cancel();
     returnClickGuard.reset();
     closingWorkspace.current = false;
     openWorkspacePage(page, careSession?.account?.id);
@@ -257,10 +275,18 @@ export default function App({emailNotice=""}) {
       window.scrollTo(0, 0);
     }
   };
+  const openProfile = () => section.open(ProfileDrawer, () => setProfileOpen(true));
   const navigateTo = (requested) => {
+    const view = { today: TodayView, history: HistoryView, recipes: RecipeLibrary }[requested];
+    if (view && requested !== activeTab) return section.open(view, () => enterTab(requested));
+    enterTab(requested);
+  };
+  const enterTab = (requested) => {
+    section.cancel();
     returnClickGuard.reset();
     if (requested === 'connection' && profile.accountRole !== 'dietitian') return openWorkspace('connection');
     const tab = defaultAccountPage(profile, requested);
+    if (tab !== activeTab && fluidForm.current?.canLeave() === false) return false;
     if (tab === 'rd') window.history.pushState(null, '', window.location.pathname + window.location.search + '#rd/patients');
     else writePatientPage(tab);
     setActiveTab(tab); setFoodReviewOpen(false); closingWorkspace.current = false;
@@ -272,6 +298,7 @@ export default function App({emailNotice=""}) {
 
   useEffect(() => {
     const restorePage = () => {
+      section.cancel();
       closingWorkspace.current = false;
       const isFoodReview = window.location.hash === '#food-submissions';
       setFoodReviewOpen(Boolean(careSession && isFoodReview));
@@ -323,10 +350,11 @@ export default function App({emailNotice=""}) {
       {dietitianDemoOpen && careSession && <><div className="workspace-return"><button type="button" onClick={()=>setDietitianDemoOpen(false)}>Back to my food journal</button><span>Dietitian demo · fictional patients only</span></div><RDAccessGate account={careSession.account} displayName="Demo dietitian" onSignOut={()=>logOut()} /></>}
       </Fragment>
       </Suspense>
-      {!localPreview && <div hidden={foodReviewOpen || onboarding || (careSession && !cloudReady) || (careSession ? activeTab!=='connection' && !careOpen && activeTab!=='rd' : ['home','how-it-works'].includes(authPage))}><CareConnection onVerifying={setVerifyingSession} onBack={closeWorkspace} backLabel={returnLabel} initialNotice={emailNotice} key={connectionGeneration} onSignOut={logOut} onInvitationCount={setCareInvites} onGoogleAvailability={setGoogleAvailable} requestedMode={authPage} onAuthModeChange={navigateAuth} mode={cloudReady && profile.accountRole==='dietitian' && !onboarding ? 'rd' : 'patient'} onSessionChange={connectSession} onSync={()=>connectSession(careSession, true)} syncStatus={syncStatus} /></div>}
+      {!localPreview && <div hidden={foodReviewOpen || onboarding || (careSession && !cloudReady) || (careSession ? activeTab!=='connection' && !careOpen && activeTab!=='rd' : ['home','how-it-works'].includes(authPage))}><CareConnection activePage={activeTab === 'connection' || careOpen} onVerifying={setVerifyingSession} onBack={closeWorkspace} backLabel={returnLabel} initialNotice={emailNotice} key={connectionGeneration} onSignOut={logOut} onInvitationCount={setCareInvites} onGoogleAvailability={setGoogleAvailable} requestedMode={authPage} onAuthModeChange={navigateAuth} mode={cloudReady && profile.accountRole==='dietitian' && !onboarding ? 'rd' : 'patient'} onSessionChange={connectSession} onSync={()=>connectSession(careSession, true)} syncStatus={syncStatus} /></div>}
       <Suspense fallback={<p role="status">Opening your workspace…</p>}>
       {/* Reset open editors when a recovered snapshot replaces the current log. */}
       <Fragment key={epoch ?? 'signed-out'}>
+      {careSession && cloudReady && !customDialog && !profileOpen && section.message}
       {careSession && !cloudReady && <main className="cloud-record-loading" aria-busy={!cloudLoadError}>
         <Logo />
         {cloudLoadError ? <div className="cloud-record-error" role="alert"><h1>We couldn’t open your record.</h1><p>{cloudLoadError}</p><button className="primary-button" type="button" onClick={()=>connectSession(careSession, true)}>Retry connection</button></div> : <div className="cloud-record-progress" role="status" aria-label="Loading your workspace"><span className="cloud-record-spinner" aria-hidden="true" /><p>Opening your workspace…</p></div>}
@@ -338,30 +366,37 @@ export default function App({emailNotice=""}) {
           ? <RDAccessGate displayName="Stacy" account={careSession.account} onSignOut={() => logOut()} />
           : <ReviewedRDAccessGate client={careSession.client} account={careSession.account} onSignOut={() => logOut()} />
       )}
-      {patientReady && !catalog.loaded && <main className="cloud-record-loading" role="status">
-        {catalog.failed ? <button className="secondary-button" onClick={catalog.retry}>Retry loading the cookbook</button> : 'Opening your food journal…'}
-      </main>}
-      {patientReady && catalog.loaded && !foodReviewOpen && !dietitianDemoOpen && <>
-
+      {patientReady && !foodReviewOpen && !dietitianDemoOpen && <>
       <header className="topbar">
         <button className="logo-button" type="button" onClick={() => navigateTo("today")}><Logo /></button>
         <nav aria-label="Primary navigation">
           <button aria-current={isTabActive("today") ? "page" : undefined} className={isTabActive("today") ? "active" : ""} type="button" onClick={() => navigateTo("today")}><CalendarDays /> Today</button>
           <button aria-current={isTabActive("recipes") ? "page" : undefined} className={isTabActive("recipes") ? "active" : ""} type="button" onClick={() => navigateTo("recipes")}><BookOpen /> Recipes</button>
           <button aria-current={isTabActive("history") ? "page" : undefined} className={isTabActive("history") ? "active" : ""} type="button" onClick={() => navigateTo("history")}><History /> History</button>
-          <button type="button" onClick={() => setProfileOpen(true)}><Settings2 /> Profile</button>
+          <button type="button" onClick={openProfile}><Settings2 /> Profile</button>
         </nav>
         <FoodReviewNotice key={careSession.account.id} client={careSession.client} onOpen={()=>{setFoodReviewBarcode('');openWorkspace('food-submissions');}} />
-        <div className="sidebar-profile"><button className="avatar-button" type="button" onClick={() => setProfileOpen(true)} aria-label="Open profile">{profile.name?.slice(0, 1).toUpperCase() || "P"}</button><div><strong>{profile.name || "Your profile"}</strong><span>Your nutrition profile</span></div></div>
+        <div className="sidebar-profile"><button className="avatar-button" type="button" onClick={openProfile} aria-label="Open profile">{profile.name?.slice(0, 1).toUpperCase() || "P"}</button><div><strong>{profile.name || "Your profile"}</strong><span>Your nutrition profile</span></div></div>
       </header>
 
+      {needsRecipes && !catalog.loaded && (catalog.failed || activeTab === 'recipes' || activeTab === 'recipe-detail' || mealDialog.open) &&
+        <section className="catalog-message" role="status">
+          {catalog.failed ? <>
+            <strong>The cookbook is temporarily unavailable.</strong>
+            <p>You can still view your journal and record foods and drinks. Older recipes may have incomplete nutrition until the cookbook loads.</p>
+            <button type="button" className="secondary-button" onClick={catalog.retry}>Retry loading the cookbook</button>
+          </> : 'Loading the cookbook…'}
+        </section>}
       {storageError && !pendingCloud && !mealDialog.open && !customDialog && !profileOpen && <p className="storage-alert" role="alert">{storageError}</p>}
       {careInvites>0&&activeTab!=='connection'&&!careOpen&&<div className="care-invite-banner"><strong>{careInvites} care invitation{careInvites===1?'':'s'}</strong><span>Review who would like to connect with you.</span><button onClick={()=>{openWorkspace('connection');}}>Review invitation</button></div>}
       {actionNotice && <p className="action-notice" role="status">{actionNotice}<button onClick={() => setActionNotice('')} aria-label="Dismiss message">Dismiss</button></p>}
       {importOpen && <RecipeImport localPreview={localPreview} separateLibrary={careSession?.client.separateLibrary} onClose={()=>setImportOpen(false)} onImport={async({recipe,details})=>{const nextRecipes=[...customRecipes,recipe],nextDetails={...customRecipeDetails,[recipe.id]:details};if(!await persist(profile,entries,dayRecords,{customRecipes:nextRecipes,customRecipeDetails:nextDetails}))return false;navigateTo('recipes');return true;}} />}
 
-      {activeTab === "today" && voiceOpen && <VoiceLogDrawer onClose={() => setVoiceOpen(false)}><VoiceAssistant fullScreen autoStart profile={profile} recipeDetails={recipeDetails} onSaveMeal={saveVoiceMeal} logOnly key={`${careSession?.account?.id || "local"}-${today}`} entries={entries} date={today} mealReviews={dayRecords[today]?.mealReviews || {}} onReviewMeal={reviewMeal} onSignIn={()=>{openWorkspace('connection');}} accessToken={careSession?.accessToken} recipes={recipes} recipe={detailView?recipesById[detailView.recipeId]:null} details={detailView?recipeDetails[detailView.recipeId]:null} onAddFood={payload=>payload.recipeId?addRecipes([payload]):addCustomFood(payload)} /></VoiceLogDrawer>}
+      {activeTab === "today" && voiceOpen && <VoiceLogDrawer onClose={() => setVoiceOpen(false)}><VoiceAssistant usualEntries={usualEntries} fullScreen autoStart profile={profile} recipeDetails={recipeDetails} onSaveMeal={saveVoiceMeal} logOnly key={`${careSession?.account?.id || "local"}-${today}`} entries={entries} date={today} mealReviews={dayRecords[today]?.mealReviews || {}} onReviewMeal={reviewMeal} onSignIn={()=>{openWorkspace('connection');}} accessToken={careSession?.accessToken} recipes={recipes} recipe={detailView?recipesById[detailView.recipeId]:null} details={detailView?recipeDetails[detailView.recipeId]:null} onAddFood={payload=>payload.recipeId?addRecipes([payload]):addCustomFood(payload)} /></VoiceLogDrawer>}
       {activeTab === "today" && <TodayView
+        fluidForm={fluidForm}
+        recipeImages={catalog.images}
+        cookbookReady={catalog.loaded}
         profile={profile}
         recipes={recipes}
         recipeDetails={recipeDetails}
@@ -374,7 +409,7 @@ export default function App({emailNotice=""}) {
         onToggleComplete={toggleComplete}
         onOpenMeal={openMealDialog}
         onOpenCustom={() => setCustomDialog(true)}
-        onOpenProfile={() => setProfileOpen(true)}
+        onOpenProfile={openProfile}
         onOpenRecipe={(entry) => openRecipeDetails(entry, "today")}
         onEdit={setEditingEntry}
         onVoice={() => setVoiceOpen(true)}
@@ -382,14 +417,14 @@ export default function App({emailNotice=""}) {
         onRemove={removeEntry}
         onReorder={reorderMealEntry}
       />}
-      {activeTab === "recipes" && <RecipeLibrary key={careSession?.account?.id || "local"} accessToken={careSession?.accessToken} onImport={() => setImportOpen(true)} recipes={recipes} details={recipeDetails} onChoose={(recipe) => openMealDialog(recipe.id)} returnState={recipeLibraryReturn.current?.accountId === careSession?.account?.id ? recipeLibraryReturn.current : null} onOpenRecipe={(recipe, libraryState) => {
+      {activeTab === "recipes" && catalog.loaded && <RecipeLibrary onLoadBack={() => navigateTo('today')} key={careSession?.account?.id || "local"} accessToken={careSession?.accessToken} onImport={() => setImportOpen(true)} recipes={recipes} details={recipeDetails} onChoose={(recipe) => openMealDialog(recipe.id)} returnState={recipeLibraryReturn.current?.accountId === careSession?.account?.id ? recipeLibraryReturn.current : null} onOpenRecipe={(recipe, libraryState) => {
         recipeLibraryReturn.current = { ...libraryState, accountId: careSession.account.id };
         openRecipeDetails(recipe, "recipes");
       }} />}
       {localPreview && activeTab === 'connection' && <main className="preview-account"><h1>My dietitian</h1><p>This local preview saves only on this device. No account is connected and no invitations are sent.</p><button type="button" className="secondary-button" onClick={closeWorkspace}>{returnLabel}</button></main>}
-      {activeTab === "history" && <HistoryView onToggleComplete={toggleComplete} onSaveFluids={saveFluids} onEdit={setEditingEntry} entries={entries} recipesById={recipesById} profile={profile} dayRecords={dayRecords} />}
+      {activeTab === "history" && <HistoryView fluidForm={fluidForm} onLoadBack={() => navigateTo('today')} needsMonth={needsMonth} loadMonth={date => withDates([date], () => true)} onToggleComplete={toggleComplete} onSaveFluids={saveFluids} onEdit={setEditingEntry} entries={entries} recipesById={recipesById} profile={profile} dayRecords={dayRecords} />}
 
-      {activeTab === "recipe-detail" && detailView && (
+      {activeTab === "recipe-detail" && detailView && catalog.loaded && (
         <Suspense fallback={<p role="status">Loading recipe…</p>}>
         <RecipeDetailView
           recipe={recipesById[detailView.recipeId]}
@@ -417,11 +452,19 @@ export default function App({emailNotice=""}) {
       <Suspense fallback={<p role="status">Loading food editor…</p>}>
       {removal && <RemoveLinkedDrinkDialog drink={removal.drink} onClose={() => setRemoval(null)} onChoose={choice => removeEntry(removal.id, choice)} />}
       {editingEntry && <EditFoodModal key={editingEntry.id} recipeDetails={recipeDetails} entry={editingEntry} recipesById={recipesById} onSave={saveEditedEntry} onClose={() => setEditingEntry(null)} />}
-      {mealDialog.open && <AddMealModal recipeDetails={recipeDetails} recipes={recipes} initialRecipeId={mealDialog.recipeId} initialMeal={mealDialog.initialMeal} saveError={storageError} onClose={() => setMealDialog({ open: false, recipeId: null, initialMeal: null })} onAdd={addRecipes} />}
+      {mealDialog.open && catalog.loaded && <AddMealModal recipeDetails={recipeDetails} recipes={recipes} initialRecipeId={mealDialog.recipeId} initialMeal={mealDialog.initialMeal} saveError={storageError} onClose={() => setMealDialog({ open: false, recipeId: null, initialMeal: null })} onAdd={addRecipes} />}
       </Suspense>
-      {customDialog && <CustomFoodModal client={careSession?.client} onOpenLibrary={(draft)=>{setFoodReviewBarcode(draft?.barcode||'');setCustomDialog(false);openWorkspace('food-submissions');}} open={customDialog} saveError={storageError} onClose={() => setCustomDialog(false)} onAdd={addCustomFood} />}
+      {customDialog && <CustomFoodModal client={careSession?.client} navigation={section.message}
+        onOpenLibrary={draft => section.open(FoodReviewWorkspace, () => {
+          if (enterWorkspace('food-submissions') === false) return false;
+          setFoodReviewBarcode(draft?.barcode || '');
+          setCustomDialog(false);
+        })} open={customDialog} saveError={storageError} onClose={() => { section.cancel(); setCustomDialog(false); }} onAdd={addCustomFood} />}
       {usdaDialog && <UsdaFoodModal open={usdaDialog} onClose={() => setUsdaDialog(false)} onAdd={addCustomFood} />}
-      {profileOpen && <ProfileDrawer onOpenFoodReview={()=>{setFoodReviewBarcode('');openWorkspace('food-submissions');}} onSignOut={() => logOut()} onOpenDietitian={()=>{setProfileOpen(false);setDietitianDemoOpen(true);}} onOpenAccount={() => {setProfileOpen(false);navigateTo("connection");}} open={profileOpen} profile={profile} saveError={storageError} onClose={() => setProfileOpen(false)} onSave={saveProfile} />}
+      {profileOpen && <ProfileDrawer navigation={section.message} onOpenFoodReview={() => {
+        setFoodReviewBarcode('');
+        return openWorkspace('food-submissions');
+      }} onSignOut={() => logOut()} onOpenDietitian={()=>{setProfileOpen(false);setDietitianDemoOpen(true);}} onOpenAccount={() => {setProfileOpen(false);navigateTo("connection");}} open={profileOpen} profile={profile} saveError={storageError} onClose={() => { section.cancel(); setProfileOpen(false); }} onSave={saveProfile} />}
       </>}
       </Fragment>
       </Suspense>

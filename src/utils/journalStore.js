@@ -1,3 +1,5 @@
+import { mergeEntryOrder } from './journalWindow.js';
+
 // Dates are partition keys. Interleaved backdated additions must round-trip
 // in insertion order, including days with no foods and explicit null records.
 export function splitJournal(record) {
@@ -52,7 +54,7 @@ function equal(left, right) {
     && keys.every(k => Object.hasOwn(right, k) && equal(left[k], right[k]));
 }
 
-export function journalPatch(base, record) {
+export function journalPatch(base, record, scope) {
   const next = splitJournal(record);
   if (!base) return next;
   const before = splitJournal(base);
@@ -62,6 +64,12 @@ export function journalPatch(base, record) {
   }
   for (const date of new Set([...Object.keys(next.days), ...Object.keys(before.days)])) {
     if (!equal(next.days[date], before.days[date])) patch.days[date] = next.days[date] ?? null;
+  }
+  if (scope) {
+    for (const date of Object.keys(patch.days)) {
+      if (Object.hasOwn(scope.remaining, date)) throw Error('Load the destination date before editing it.');
+    }
+    if (patch.order) patch.order = mergeEntryOrder(scope, base.entries, record.entries);
   }
   return patch;
 }

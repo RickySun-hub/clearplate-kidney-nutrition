@@ -6,13 +6,12 @@ import { editFoodEntry, editableMealTime } from '../utils/entryEditing';
 import { formatAmount, localDateKey, nutritionFor } from '../utils/nutrition';
 import { isMeal, suggestedMeal, updateMealTime, mealSections } from '../utils/meals';
 import { applyCookingSalt, recipeRecordingBase, customizeRecipe } from '../utils/recipeRecording';
-import defaultDetails from '../data/recipeDetails.json';
 import recipeAudits from '../data/usdaRecipeAudit.json';
 import usdaFoods from '../data/usdaFoods.json';
 import RecipePortionEditor from './RecipePortionEditor';
 import './mealRecording.css';
 
-export default function EditFoodModal({ entry, recipesById, recipeDetails = defaultDetails, onSave, onClose }) {
+export default function EditFoodModal({ entry, recipesById, recipeDetails = {}, onSave, onClose }) {
   const [draft, setDraft] = useState({ date: entry.date, meal: isMeal(entry.meal) ? entry.meal : suggestedMeal(editableMealTime(entry)), mealManuallyChosen: isMeal(entry.meal), time: editableMealTime(entry), amount: entry.servings, unit: 'servings', recipeId: '', customFood: entry.customFood?.recipeCustomization ? entry.customFood : undefined });
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const lock = useRef(false), editSnapshot = useRef(null);

@@ -11,7 +11,7 @@ import './mealRecording.css';
 
 const emptyValues = { calories: "", protein: "", sodium: "", potassium: "", phosphorus: "" };
 
-export default function CustomFoodModal({ open, saveError, onClose, onAdd, onOpenLibrary, client }) {
+export default function CustomFoodModal({ navigation, open, saveError, onClose, onAdd, onOpenLibrary, client }) {
   const [barcode,setBarcode]=useState(''),[lookupSource,setLookupSource]=useState(null);
   const [mode, setMode] = useState("packaged");
   const [name, setName] = useState("");
@@ -93,6 +93,7 @@ export default function CustomFoodModal({ open, saveError, onClose, onAdd, onOpe
     <div className="modal-backdrop" role="presentation" onMouseDown={requestClose}>
       <form ref={dialogRef} className="custom-food-modal" role="dialog" aria-modal="true" aria-labelledby="outside-food-title" tabIndex="-1" aria-busy={pending} onMouseDown={(event) => event.stopPropagation()} onSubmit={submit}>
         <header className="modal-header"><div><h2 id="outside-food-title">Log food outside the cookbook</h2><p>Use the package label when it exists; otherwise record a transparent conservative estimate.</p></div><button type="button" className="icon-button" disabled={pending} onClick={requestClose} aria-label="Close"><X /></button></header>
+        {navigation}
         <div className="mode-switch"><button type="button" disabled={pending} className={mode === "packaged" ? "selected" : ""} onClick={() => setMode("packaged")}><Package size={20} /><span><strong>Packaged food</strong><small>Copy the Nutrition Facts label</small></span></button><button type="button" disabled={pending} className={mode === "unpackaged" ? "selected" : ""} onClick={() => setMode("unpackaged")}><Scale size={20} /><span><strong>Unpackaged food</strong><small>Estimate with a safety margin</small></span></button></div>
         {mode==='packaged'&&<BarcodeLookup client={client} disabled={pending} onBarcode={code=>{setBarcode(code);if(lookupSource){setLookupSource(null);setValues(emptyValues);setName('');setServingDescription('');setServings('');}}} onChoose={product=>{setName(product.name);setServingDescription(product.servingDescription);setValues(product.nutrients);setServings('');setLookupSource(product);setBarcode(product.barcode);setValidationError('');}}/>}
         {mode==='packaged'&&lookupSource&&<p className="ocr-note">Values loaded from {lookupSource.source}. Check the label and enter the amount eaten. Edits remain personal values; they do not change the shared library.</p>}

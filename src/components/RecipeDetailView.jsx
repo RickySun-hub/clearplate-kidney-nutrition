@@ -1,5 +1,6 @@
+import { lazySection } from './LazySection';
 import { ArrowLeft, Check, FileQuestion, Info, Minus, Plus } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { recipeImages } from "../data/seed";
 import { formatAmount, nutritionFor } from "../utils/nutrition";
 import { formatHouseholdIngredient, parseIngredient } from "../utils/ingredients";
@@ -7,7 +8,7 @@ import recipeMetadata from "../data/recipeMetadata.json";
 import recipeAudits from "../data/usdaRecipeAudit.json";
 import RecipeNutritionAudit, { formatAuditGrams } from "./RecipeNutritionAudit";
 
-const CookedMealDialog = lazy(() => import("./CookedMealDialog"));
+const CookedMealDialog = lazySection('the portion editor', () => import("./CookedMealDialog"));
 
 export default function RecipeDetailView({ recipe, details, servings = 1, entry, onRecord, saveError, backLabel = "today’s meals", onBack }) {
   const initialBatch = entry?.customFood?.recipeCustomization?.cookingSalt?.batchServings || Math.max(servings, details?.servings || 1);

@@ -56,6 +56,43 @@ test('History uses the same subtotal display, historical nutrient selection and 
   assert.match(html, /Review recorded nutrition/);
   const selectedDay = html.match(/<button class="history-calendar-day selected"[\s\S]*?<\/button>/)?.[0];
   assert.ok(selectedDay);
-  assert.doesNotMatch(selectedDay, /history-check-circle/);
+  assert.match(selectedDay, /data-status="review"/);
+  assert.match(selectedDay, /calendar-review/);
+  assert.doesNotMatch(selectedDay, /calendar-check/);
   assert.match(html, /Fluid intake/);
+});
+
+test('History distinguishes confirmed food, standalone drinks, and empty dates without counting orphan links', async () => {
+  const date = '2024-02-27';
+  const entries = [{ ...rows[0], date }];
+  const profile = { trackedNutrients: ['sodium', 'protein'], sodiumTargetMg: 2000, proteinMinG: 56, proteinMaxG: 70 };
+  const drink = { id: 'water', name: 'Water', time: '10:00', amountMl: 250 };
+  const dayRecords = {
+    [date]: { completedAt: 'confirmed', signature: daySignature(entries, date), profile },
+    '2024-02-28': { fluids: [drink] },
+    '2024-02-29': { fluids: [{ ...drink, entryId: 'missing' }] },
+  };
+  const html = await render('HistoryView', { entries, recipesById: {}, profile, dayRecords });
+  const buttons = html.match(/<button class="history-calendar-day[^"]*"[\s\S]*?<\/button>/g);
+  assert.equal(buttons.length, 29);
+  assert.match(buttons[26], /data-status="within"[^>]*Within recorded limits[\s\S]*calendar-check/);
+  assert.match(buttons[27], /data-status="drinks"[^>]*Drinks only[^>]*aria-pressed="true"/);
+  assert.match(buttons[28], /data-status="empty"[^>]*No foods logged/);
+  assert.doesNotMatch(buttons[28], /calendar-(check|review|drop)|—/);
+  assert.match(html, /2 days logged/);
+  assert.doesNotMatch(html, /history-nutrition-card/);
+  assert.match(html, /250 mL/);
+});
+
+test('History keeps saved nutrient bounds and marks even a confirmed estimate for review', async () => {
+  const date = '2026-01-18';
+  const entries = [{ ...rows[0], date, customFood: { ...rows[0].customFood, method: 'usda-estimate' } }];
+  const profile = { trackedNutrients: ['calories', 'fiber'], sodiumTargetMg: 2000, proteinMinG: 56, proteinMaxG: 70,
+    nutrientTargets: { calories: { min: 90, max: 200 }, fiber: { min: 2 } } };
+  const confirmed = { completedAt: 'confirmed', signature: daySignature(entries, date), profile };
+  const html = await render('HistoryView', { entries, recipesById: {}, profile, dayRecords: { [date]: confirmed } });
+  assert.match(html, /data-status="review"/);
+  assert.match(html, /Saved range: 90–200 kcal\/day/);
+  assert.match(html, /Saved minimum: 2 g\/day/);
+  assert.doesNotMatch(html, /calendar-check/);
 });

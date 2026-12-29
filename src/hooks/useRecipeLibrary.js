@@ -13,8 +13,14 @@ export function useRecipeLibrary(enabled, customRecipes, customRecipeDetails) {
     }).catch(() => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [enabled, catalog, attempt]);
+  useEffect(() => {
+    if (!enabled || !failed) return;
+    const retry = () => setAttempt(n => n + 1);
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [enabled, failed]);
   const recipes = useMemo(() => [...(catalog?.recipes || []), ...customRecipes], [catalog, customRecipes]);
   const recipeDetails = useMemo(() => ({ ...catalog?.details, ...customRecipeDetails }), [catalog, customRecipeDetails]);
   const recipesById = useMemo(() => Object.fromEntries(recipes.map(item => [item.id, item])), [recipes]);
-  return { recipes, recipeDetails, recipesById, loaded: !!catalog, failed, retry: () => setAttempt(n => n + 1) };
+  return { recipes, recipeDetails, recipesById, images: catalog?.images, loaded: !!catalog, failed, retry: () => setAttempt(n => n + 1) };
 }

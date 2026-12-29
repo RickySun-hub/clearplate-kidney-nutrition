@@ -97,7 +97,7 @@ async function checkJournal() {
   const legacy = (await asUser(patient, 'insert into public.care_records(owner_id,record) values($1,$2) returning updated_at::text as stamp',
     [patient, JSON.stringify(old)]))[0];
   const { instance: user, calls } = await signIn(patient);
-  const { instance: rd } = await signIn(reviewer);
+  const { instance: rd, calls: reviewCalls } = await signIn(reviewer);
   assert.deepEqual(await rd.shared(), []);
   await assert.rejects(() => rd.read(patient));
   const original = await user.own();
@@ -148,6 +148,12 @@ async function checkJournal() {
   assert.equal(JSON.stringify(read.record).includes('Unlogged step'), false);
   assert.equal(isDayComplete(read.record.dayRecords, read.record.entries, dates[0]), false);
   assert.equal(read.updated_at, latest.updated_at);
+  const reviewStart = reviewCalls.length;
+  const week = await rd.read(patient, { start: dates[62], end: dates[68] });
+  assert.deepEqual(week.record.entries, entries.slice(62 * 3, 69 * 3));
+  assert.equal(week.record.customRecipes, undefined);
+  assert.deepEqual(reviewCalls.slice(reviewStart).filter(call => call.action === 'days')
+    .flatMap(call => call.payload.dates).sort(), dates.slice(62, 69));
   const invalidPatch = { days: { [dates[1]]: null } };
   await assert.rejects(() => rpc(patient, 'save', { version: latest.updated_at, patch: invalidPatch }));
   assert.equal((await user.own()).updated_at, latest.updated_at);
@@ -159,6 +165,19 @@ async function checkJournal() {
   await assert.rejects(() => rd.read(patient));
   await assert.rejects(() => rpc(reviewer, 'days', { owner: patient, version: latest.updated_at, dates: [dates[0]] }));
   assert.deepEqual((await user.own()).record, changed);
+  const partial = await signIn(patient);
+  const recent = await partial.instance.own({ recent: dates.at(-1) });
+  assert.equal(recent.record.entries.length, 31 * 3);
+  assert.ok(partial.calls.length < calls.filter(c => c.action === 'days').length);
+  assert.throws(() => { recent.record.entries[0].servings = 2; }, TypeError);
+  const endOfYear = { ...recent.record, entries: recent.record.entries.slice(0, -1) };
+  const filtered = await partial.instance.save(endOfYear, recent.updated_at, recent.scope);
+  assert.deepEqual(Object.keys(partial.calls.at(-1).payload.patch.days), [dates.at(-1)]);
+  const prior = await partial.instance.expandJournal(new Set(['2025-01']), filtered.updated_at, filtered.scope);
+  assert.equal(prior.record.entries.length, 62 * 3 - 1);
+  assert.equal(prior.record.entries[0].servings, .75);
+  assert.deepEqual(prior.record.customRecipeDetails, record.customRecipeDetails);
+  assert.deepEqual((await user.own()).record, { ...changed, entries: changed.entries.slice(0, -1) });
   const newUser = (await signIn(unrelated)).instance;
   assert.equal(await newUser.own(), null);
   const created = await newUser.save(old, null);

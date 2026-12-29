@@ -57,6 +57,22 @@ try {
   console.log('PASS submission layout, 320–1280 px and positive overflow control');
   await button(page, 'Back to Today').click();
   await page.locator('.record-entry').waitFor();
+  await button(page, 'History').click();
+  await page.locator('.history-meal-report-row').first().waitFor();
+  await page.locator('.history-recent-trend summary').click();
+  for (const width of [...widths, 1120, 1121, 1458]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.equal(await page.evaluate(rightScroll), 0, 'History overflow at ' + width);
+    // A clipped child can lose a nutrient column without widening the viewport.
+    const clipped = await page.locator('.history-calendar-grid, .history-meal-report-list, .history-meal-report-row, .history-recent-trend table')
+      .evaluateAll(elements => elements.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className));
+    assert.deepEqual(clipped, [], 'Clipped history at ' + width + 'px: ' + clipped.join(', '));
+    const date = page.getByRole('grid').getByRole('button', { pressed: true });
+    const box = await date.boundingBox();
+    assert.ok(box.width >= 40 && box.height >= 44);
+    assert.equal(await date.evaluate(checkTarget), '');
+  }
+  console.log('PASS calendar targets, trend and meal columns at narrow and wide breakpoints');
   await button(page, 'Recipes').click();
   await page.locator('.recipe-card-open').first().waitFor();
   for (const [i, recipe] of recipes.entries()) {

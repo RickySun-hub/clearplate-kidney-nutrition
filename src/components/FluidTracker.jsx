@@ -1,14 +1,19 @@
-import { useRef, useState } from 'react';
+import { useImperativeHandle, useRef, useState } from 'react';
 import { activeFluids, convertFluidAmount, fluidAmountMl, fluidTotal, upsertFluid } from '../utils/fluids.js';
 import { formatAmount } from '../utils/nutrition.js';
 import './revision-20261104.css';
 import './fluid-entry.css';
 
 const quickAmounts = [150, 250, 500];
-export default function FluidTracker({ date, records = [], entries = [], targetMl, onSave }) {
+export default function FluidTracker({ ref, date, records = [], entries = [], targetMl, onSave }) {
   const [editing, setEditing] = useState(false), [draft, setDraft] = useState({});
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const saving = useRef(false);
+  // The History calendar remounts this form when its selected date changes.
+  useImperativeHandle(ref, () => ({
+    canLeave: () => !saving.current && (!editing || window.confirm('Discard the open drink form and leave this page?')),
+    canChangeDate: () => !saving.current && (!editing || window.confirm('Discard the open drink form and change dates?')),
+  }), [editing]);
   const begin = (record, amount = '') => {
     if (saving.current) return;
     setError('');

@@ -9,7 +9,10 @@ export default function HowItWorks({ onNavigate }) {
     </header>
 
     <section className="how-story" aria-labelledby="with-rd-title">
-      <img src="/images/how-it-works/with-dietitian.png" alt="An older adult discussing meals with a dietitian in a consultation room" width="1536" height="1024" fetchPriority="high" />
+      <img src="/images/how-it-works/with-dietitian-810.webp"
+        srcSet="/images/how-it-works/with-dietitian-480.webp 480w, /images/how-it-works/with-dietitian-810.webp 810w, /images/how-it-works/with-dietitian-1224.webp 1224w"
+        sizes="(max-width: 600px) calc(100vw - 44px), (max-width: 800px) calc(55vw - 48px), (max-width: 1240px) calc(55vw - 65px), 611px"
+        alt="An older adult discussing meals with a dietitian in a consultation room" width="1536" height="1024" fetchPriority="high" />
       <div className="how-copy">
         <h2 id="with-rd-title">With your dietitian.</h2>
         <p>Bring your food log to your next visit.<br />Follow the targets you agree on together.</p>
@@ -20,7 +23,10 @@ export default function HowItWorks({ onNavigate }) {
     </section>
 
     <section className="how-story how-story-reverse" aria-labelledby="on-own-title">
-      <img src="/images/how-it-works/at-home-renalsync.png" alt="An older adult preparing vegetables at home with a phone on the kitchen counter" width="1536" height="1024" loading="lazy" />
+      <img src="/images/how-it-works/at-home-renalsync-810.webp"
+        srcSet="/images/how-it-works/at-home-renalsync-480.webp 480w, /images/how-it-works/at-home-renalsync-810.webp 810w, /images/how-it-works/at-home-renalsync-1224.webp 1224w"
+        sizes="(max-width: 600px) calc(100vw - 44px), (max-width: 800px) calc(55vw - 48px), (max-width: 1240px) calc(55vw - 65px), 611px"
+        alt="An older adult preparing vegetables at home with a phone on the kitchen counter" width="1536" height="1024" loading="lazy" />
       <div className="how-copy">
         <h2 id="on-own-title">On your own.</h2>
         <p>Find a recipe. Choose your portion.<br />Say what you ate, check it, and save.</p>

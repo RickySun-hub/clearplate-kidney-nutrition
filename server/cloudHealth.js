@@ -11,8 +11,11 @@ export function createCloudHealthHandler({ env = process.env, fetchImpl = fetch 
     if (!env.CRON_SECRET || req.headers?.authorization !== `Bearer ${env.CRON_SECRET}`) {
       return res.status(401).json({ ok: false });
     }
+    // Journal reads, writes and access changes are checked separately with
+    // disposable accounts by the release suite. This endpoint never opens one.
+    const result = { scope: 'connectivity', journalChecked: false, auth: false, databaseChecks: 0 };
     if (!publicCareConfig(env).configured) {
-      return res.status(503).json({ ok: false, error: 'Cloud health check is not configured.' });
+      return res.status(503).json({ ...result, ok: false, error: 'Cloud health check is not configured.' });
     }
     const headers = { apikey: env.SUPABASE_ANON_KEY };
     try {
@@ -20,6 +23,7 @@ export function createCloudHealthHandler({ env = process.env, fetchImpl = fetch 
         headers, cache: 'no-store', signal: AbortSignal.timeout(5000),
       });
       if (!auth.ok) throw new Error();
+      result.auth = true;
       // This dedicated SQL function returns only true and never accesses tables.
       // A few database requests per day follow Supabase's low-activity guidance.
       for (let i = 0; i < 3; i++) {
@@ -27,10 +31,11 @@ export function createCloudHealthHandler({ env = process.env, fetchImpl = fetch 
           method: 'GET', headers, cache: 'no-store', signal: AbortSignal.timeout(5000),
         });
         if (!database.ok || await database.json() !== true) throw new Error();
+        result.databaseChecks++;
       }
-      return res.status(200).json({ ok: true, databaseChecks: 3, checkedAt: new Date().toISOString() });
+      return res.status(200).json({ ...result, ok: true, checkedAt: new Date().toISOString() });
     } catch {
-      return res.status(503).json({ ok: false, error: 'Cloud health check failed.' });
+      return res.status(503).json({ ...result, ok: false, error: 'Cloud health check failed.' });
     }
   };
 }

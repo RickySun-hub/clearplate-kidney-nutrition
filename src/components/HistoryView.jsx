@@ -1,29 +1,27 @@
 import {
-  AlertCircle,
   Apple,
   CalendarDays,
-  ChevronLeft,
-  ChevronRight,
+  ChevronDown,
   Coffee,
   Info,
   MoonStar,
   Package,
   SunMedium,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { buildCalendarMonth, historyDayStatus } from "../utils/history";
-import { formatAmount, formatNutrientCoverage, localDateKey, mealTotals, nutrientCoverage, nutrientDisplay, nutrientProgressState } from "../utils/nutrition";
+import { formatAmount, formatNutrientCoverage, localDateKey, nutrientCoverage, nutrientDisplay, nutrientProgressState } from "../utils/nutrition";
 import { NUTRIENTS, normalizeNutrientPreferences } from '../utils/nutrientCatalog';
 import { mealSections, mealLabel } from '../utils/meals';
 import { ingredientAmount } from '../utils/recipeRecording';
 
 import { isEstimatedFoodEntry, reviewDays } from '../utils/rdReview';
-import { isDayComplete } from "../utils/recording";
+import { activeFluids } from '../utils/fluids';
+import HistoryCalendar from './HistoryCalendar';
 import FluidTracker from './FluidTracker';
 import { profileForDate } from '../utils/historicalProfile.js';
-import './nutrient-profile.css';
+import './history.css';
 
-const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const mealOrder = [...mealSections.map(({name}) => name), 'Other meals'];
 const mealIcons = {
   Breakfast: Coffee,
@@ -34,31 +32,25 @@ const mealIcons = {
 };
 
 const dateFromKey = (dateKey) => new Date(`${dateKey}T12:00:00`);
-const monthStartFor = (dateKey) => {
-  const date = dateFromKey(dateKey);
-  return new Date(date.getFullYear(), date.getMonth(), 1);
-};
+function calendarStatus(day, profile, recipesById) {
+  if (!day.items.length) return day.drinks.length ? 'drinks' : 'empty';
+  if (day.items.some(item => item.source === 'recipe' && !recipesById[item.recipeId])) return 'review';
+  if (!day.confirmedComplete || day.items.some(item => isEstimatedFoodEntry(item, recipesById))) return 'review';
+  const { trackedNutrients } = normalizeNutrientPreferences(profile);
+  if (!trackedNutrients.every(key => day.nutrients[key].complete)) return 'review';
+  const totals = Object.fromEntries(Object.entries(day.nutrients).map(([key, value]) => [key, value.total]));
+  return historyDayStatus(totals, day.items.length, profile);
+}
 
-function StatusIcon({ status, delayIndex = 0, size = "small" }) {
-  if (status === "within") {
-    return (
-      <svg
-        aria-hidden="true"
-        className={`history-status-icon history-status-icon-${size} ${size === "small" ? "history-status-icon-animated" : "history-status-icon-static"}`}
-        style={{ "--history-check-delay": `${120 + delayIndex * 32}ms` }}
-        viewBox="0 0 24 24"
-      >
-        <circle className="history-check-circle" cx="12" cy="12" r="9.25" />
-        <path className="history-check-mark" d="M6.7 12.2 10.3 15.8 17.5 8.6" />
-      </svg>
-    );
-  }
-
-  if (status === "review") {
-    return <AlertCircle aria-hidden="true" className={`history-status-icon history-status-icon-${size} history-review-icon`} />;
-  }
-
-  return <span aria-hidden="true" className={`history-empty-icon history-status-icon-${size}`} />;
+function nutrientNote(coverage, unit) {
+  const notes = [];
+  if (!coverage.complete) notes.push(nutrientDisplay(coverage).note);
+  const { min, max } = coverage.target;
+  if (coverage.targetNeedsReview) notes.push('Targets need review');
+  else if (min != null && max != null) notes.push(`Saved range: ${min}–${max} ${unit}/day`);
+  else if (min != null) notes.push(`Saved minimum: ${min} ${unit}/day`);
+  else if (max != null) notes.push(`Saved limit: ${max} ${unit}/day`);
+  return notes.join(' · ');
 }
 
 function NutritionCard({ label, value, progress, status }) {
@@ -71,25 +63,54 @@ function NutritionCard({ label, value, progress, status }) {
           <span style={{ width: `${Math.min(Math.max(progress, 0), 100)}%` }} />
         </div>
       ) : null}
-      <small>{status}</small>
+      {status && <small>{status}</small>}
     </article>
   );
 }
 
-export default function HistoryView({ entries, recipesById, profile: currentProfile, dayRecords = {}, onEdit, onSaveFluids, onToggleComplete }) {
+function RecordedFood({ entry, food, onEdit }) {
+  const model = food?.recipeCustomization;
+  const timeNote = entry.timeSource === 'recording-time' ? ' (logging time)' : ' (scheduled time)';
+  return (
+    <article>
+      <div>
+        <strong>{food?.name || 'Recipe unavailable'}</strong>
+        <small>
+          {mealLabel(entry)} · {entry.time || 'Time not recorded'}
+          {entry.time && entry.timeSource !== 'user-recorded' && timeNote} · {formatAmount(entry.servings, 2)} servings
+        </small>
+        {model && Object.keys(model.overrides).length > 0 && (
+          <details className="recorded-ingredients-preview">
+            <summary>Ingredients recorded for this meal</summary>
+            <ul>
+              {model.ingredients.map((row, index) => {
+                const current = ingredientAmount(row, model.overrides[index], entry.servings);
+                return <li key={index}>{row.text}: {formatAmount(current.amount, 2)} {current.unit === 'count' ? 'pieces' : current.unit}</li>;
+              })}
+            </ul>
+          </details>
+        )}
+      </div>
+      <button className="secondary-button" type="button" disabled={!food} onClick={() => onEdit?.(entry)}>
+        Edit<span className="sr-only"> {food?.name || 'food'}</span>
+      </button>
+    </article>
+  );
+}
+
+export default function HistoryView({ fluidForm: sharedFluidForm, needsMonth, loadMonth, entries, recipesById, profile: currentProfile, dayRecords = {}, onEdit, onSaveFluids, onToggleComplete }) {
   const today = localDateKey();
   const recentDays = useMemo(() => {
     const weekStart = dateFromKey(today);
     weekStart.setDate(weekStart.getDate() - 6);
     return reviewDays(entries, recipesById, currentProfile, dayRecords, localDateKey(weekStart), today);
   }, [entries, recipesById, currentProfile, dayRecords, today]);
-  const latestLoggedDate = useMemo(
-    () => entries.reduce((latest, entry) => (entry.date > latest ? entry.date : latest), ""),
-    [entries],
-  );
-  const initialDate = entries.some((entry) => entry.date === today) ? today : (latestLoggedDate || today);
-  const [selectedDate, setSelectedDate] = useState(initialDate);
-  const [visibleMonth, setVisibleMonth] = useState(() => monthStartFor(initialDate));
+  const [selectedDate, setSelectedDate] = useState(() => {
+    const latestFood = entries.reduce((latest, entry) => entry.date > latest ? entry.date : latest, '');
+    // A day with only an unlinked drink is still a real journal day.
+    return Object.keys(dayRecords).reduce((latest, key) =>
+      key > latest && activeFluids(dayRecords[key]?.fluids).length ? key : latest, latestFood) || today;
+  });
   const profile = profileForDate(currentProfile, dayRecords, selectedDate, today);
   const preferences = normalizeNutrientPreferences(profile);
 
@@ -98,179 +119,123 @@ export default function HistoryView({ entries, recipesById, profile: currentProf
     return byDate;
   }, {}), [entries]);
 
-  const calendarCells = useMemo(
-    () => buildCalendarMonth(visibleMonth.getFullYear(), visibleMonth.getMonth()),
-    [visibleMonth],
-  );
-  const review = useMemo(() => reviewDays(entriesByDate[selectedDate] || [], recipesById, currentProfile,
-    dayRecords, selectedDate, selectedDate)[0], [entriesByDate, recipesById, currentProfile, dayRecords, selectedDate, today]);
-  const selectedComplete = review?.confirmedComplete;
-  const calendarDates = useMemo(() => calendarCells.filter(Boolean).map(cell => cell.dateKey), [calendarCells]);
-  const outsideMonth = calendarDates.includes(selectedDate) ? null : selectedDate;
-  const dayReports = useMemo(() => {
-    const visible = outsideMonth ? [...calendarDates, outsideMonth] : calendarDates;
-    return Object.fromEntries(visible.filter(date => entriesByDate[date]).map(dateKey => {
-      const items = entriesByDate[dateKey];
-      const coverage = nutrientCoverage(items, recipesById);
-      const totals = Object.fromEntries(Object.entries(coverage).map(([key, value]) => [key, value.total]));
-      const complete = isDayComplete(dayRecords, items, dateKey);
-      const estimated = items.some(item => isEstimatedFoodEntry(item, recipesById));
-      const targets = profileForDate(currentProfile, dayRecords, dateKey, today);
-      const trackedComplete = normalizeNutrientPreferences(targets).trackedNutrients.every(key => coverage[key].complete);
-      return [dateKey, {
-        items,
-        totals,
-        coverage,
-        status: complete && !estimated && trackedComplete ? historyDayStatus(totals, items.length, targets) : "review",
-      }];
-    }));
-  }, [calendarDates, outsideMonth, entriesByDate, currentProfile, recipesById, dayRecords, today]);
+  const ownFluidForm = useRef(null);
+  const fluidForm = sharedFluidForm || ownFluidForm;
+  const [opening, setOpening] = useState('');
+  function selectDate(next) {
+    if (opening || next === selectedDate || fluidForm.current?.canChangeDate() === false) return false;
+    if (!needsMonth?.(next)) setSelectedDate(next);
+    else {
+      setOpening(next);
+      loadMonth(next).then(loaded => {
+        if (loaded) setSelectedDate(next);
+      }).finally(() => setOpening(''));
+    }
+    return true;
+  }
 
-  const selectedReport = dayReports[selectedDate] || {
-    items: [],
-    totals: mealTotals([], recipesById),
-    coverage: nutrientCoverage([], recipesById),
-    status: "empty",
-  };
+  const month = selectedDate.slice(0, 7);
+  const calendarCells = useMemo(() => {
+    const [year, monthNumber] = month.split('-').map(Number);
+    return buildCalendarMonth(year, monthNumber - 1);
+  }, [month]);
+  const dayReports = useMemo(() => {
+    const dates = calendarCells.filter(Boolean).map(cell => cell.dateKey);
+    const items = dates.flatMap(date => entriesByDate[date] || []);
+    const days = reviewDays(items, recipesById, currentProfile, dayRecords, dates[0], dates.at(-1));
+    return Object.fromEntries(days.map(day => {
+      const targets = profileForDate(currentProfile, dayRecords, day.date, today);
+      return [day.date, { ...day, status: calendarStatus(day, targets, recipesById) }];
+    }));
+  }, [calendarCells, entriesByDate, currentProfile, recipesById, dayRecords, today]);
+
+  const selectedReport = dayReports[selectedDate];
+  const selectedComplete = selectedReport.confirmedComplete;
+  const hasFood = selectedReport.items.length > 0;
+  const hasTargetContext = selectedDate === today || Boolean(dayRecords[selectedDate]?.profile);
+  const reportTitle = dateFromKey(selectedDate).toLocaleDateString('en-US', {
+    weekday: 'long', month: 'long', day: 'numeric',
+    year: selectedDate.slice(0, 4) === today.slice(0, 4) ? undefined : 'numeric',
+  });
   const selectedMeals = useMemo(() => mealOrder.map((meal) => {
     const items = selectedReport.items.filter((entry) => mealLabel(entry) === meal);
     return items.length ? { meal, items, coverage: nutrientCoverage(items, recipesById) } : null;
   }).filter(Boolean), [recipesById, selectedReport.items]);
 
-  const visibleReports = calendarCells
-    .filter(Boolean)
-    .map(({ dateKey }) => dayReports[dateKey])
-    .filter(Boolean);
-  const monthSummary = visibleReports.reduce((summary, report) => ({
-    logged: summary.logged + 1,
-    within: summary.within + (report.status === "within" ? 1 : 0),
-    review: summary.review + (report.status === "review" ? 1 : 0),
-  }), { logged: 0, within: 0, review: 0 });
-
-  const selectDate = (dateKey) => setSelectedDate(dateKey);
-  const changeMonth = (offset) => {
-    setVisibleMonth((current) => new Date(current.getFullYear(), current.getMonth() + offset, 1));
-  };
-  const showToday = () => {
-    setSelectedDate(today);
-    setVisibleMonth(monthStartFor(today));
-  };
-
-  const sodiumState = nutrientProgressState({ type: 'sodium', coverage: selectedReport.coverage.sodium, target: profile.sodiumTargetMg, complete: selectedComplete });
-  const proteinState = nutrientProgressState({ type: 'protein', coverage: selectedReport.coverage.protein, range: { min: profile.proteinMinG, max: profile.proteinMaxG }, complete: selectedComplete });
+  const sodiumState = nutrientProgressState({ type: 'sodium', coverage: selectedReport.nutrients.sodium, target: profile.sodiumTargetMg, complete: selectedComplete });
+  const proteinState = nutrientProgressState({ type: 'protein', coverage: selectedReport.nutrients.protein, range: { min: profile.proteinMinG, max: profile.proteinMaxG }, complete: selectedComplete });
 
   return (
-    <main className="history-page history-calendar-page readable-nutrition-history">
+    <main className="history-page history-calendar-page">
       <section className="history-calendar-panel" aria-labelledby="history-title">
         <header className="history-panel-heading">
           <h1 id="history-title">Food history</h1>
-          <p>Choose a date to review its meals and nutrition totals.</p>
         </header>
+        {opening && <p role="status">Opening {dateFromKey(opening).toLocaleDateString('en-US', {month:'long',year:'numeric'})}…</p>}
+        <HistoryCalendar cells={calendarCells} reports={dayReports} selectedDate={selectedDate}
+          today={today} onSelect={selectDate} />
 
-        <div className="history-month-controls">
-          <button type="button" onClick={() => changeMonth(-1)} aria-label="Previous month"><ChevronLeft /></button>
-          <strong>{visibleMonth.toLocaleDateString("en-US", { month: "long", year: "numeric" })}</strong>
-          <div>
-            <button type="button" onClick={() => changeMonth(1)} aria-label="Next month"><ChevronRight /></button>
-            <button className="history-today-button" type="button" onClick={showToday}>Today</button>
-          </div>
-        </div>
-
-        <div className="history-weekdays" aria-hidden="true">
-          {weekdays.map((weekday) => <span key={weekday}>{weekday}</span>)}
-        </div>
-        <div className="history-calendar-grid" role="grid" aria-label={visibleMonth.toLocaleDateString("en-US", { month: "long", year: "numeric" })}>
-          {calendarCells.map((cell, index) => {
-            if (!cell) return <span className="history-calendar-blank" key={`blank-${index}`} />;
-            const report = dayReports[cell.dateKey];
-            const status = report?.status || "empty";
-            const isSelected = cell.dateKey === selectedDate;
-            const dayLabel = dateFromKey(cell.dateKey).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
-
-            return (
-              <button
-                className={`history-calendar-day ${isSelected ? "selected" : ""}`}
-                type="button"
-                key={cell.dateKey}
-                onClick={() => selectDate(cell.dateKey)}
-                aria-label={`${dayLabel}. ${status === "within" ? "Within recorded limits" : status === "review" ? "Review recorded nutrition" : "No foods logged"}`}
-                aria-pressed={isSelected}
-                role="gridcell"
-              >
-                <span className="history-calendar-day-top">
-                  <b>{cell.day}</b>
-                  <StatusIcon status={status} delayIndex={cell.cellIndex % 7} />
-                </span>
-                {report ? (
-                  <span className="history-calendar-values">
-                    <small title={formatNutrientCoverage(report.coverage.calories, 'kcal', 0)}>{formatNutrientCoverage(report.coverage.calories, 'kcal', 0)}</small>
-                    <small title={formatNutrientCoverage(report.coverage.sodium, 'mg', 0)}>{formatNutrientCoverage(report.coverage.sodium, 'mg', 0)}</small>
-                    <small title={formatNutrientCoverage(report.coverage.protein, 'g', 1)}>{formatNutrientCoverage(report.coverage.protein, 'g', 1)}</small>
-                    {['calories', 'sodium', 'protein'].some(key => nutrientDisplay(report.coverage[key]).partial) && <small style={{ whiteSpace: 'normal' }}>Incomplete data</small>}
-                  </span>
-                ) : (
-                  <span className="history-calendar-values history-calendar-empty-values" aria-hidden="true"><small>—</small><small>—</small><small>—</small></span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="history-calendar-legend" aria-label="Calendar status legend">
-          <span><StatusIcon status="within" size="legend" /> Within recorded limits</span>
-          <span><StatusIcon status="review" size="legend" /> Review</span>
-          <span><StatusIcon status="empty" size="legend" /> No foods logged</span>
-        </div>
-
-        <details className="history-recent-trend"><summary>Last 7 days · recorded nutrition</summary><p>Missing days and unknown values are not zero. Unconfirmed days contain only part of the record. Subtotals include only foods with nutrient data.</p><table><thead><tr><th>Date</th><th>Sodium (mg)</th><th>Protein (g)</th><th>Record</th></tr></thead><tbody>{recentDays.map(day => <tr key={day.date}><th>{day.date.slice(5)}</th><td>{formatNutrientCoverage(day.nutrients.sodium)}</td><td>{formatNutrientCoverage(day.nutrients.protein)}</td><td>{!day.items.length ? 'No records' : day.confirmedComplete ? 'Confirmed' : 'Partial'}</td></tr>)}</tbody></table></details>
-        <div className="history-month-summary">
-          <span><CalendarDays aria-hidden="true" /><strong>{monthSummary.logged}</strong><small>days logged</small></span>
-          <span><StatusIcon status="within" size="summary" /><strong>{monthSummary.within}</strong><small>within limits</small></span>
-          <span><StatusIcon status="review" size="summary" /><strong>{monthSummary.review}</strong><small>review</small></span>
-        </div>
+        <details className="history-recent-trend">
+          <summary>Last 7 days <ChevronDown size={18} aria-hidden="true" /></summary>
+          <p>Missing days and unknown values are not zero. Unconfirmed days contain only part of the record. Subtotals include only foods with nutrient data.</p>
+          <table>
+            <thead><tr><th>Date</th><th>Sodium (mg)</th><th>Protein (g)</th><th>Record</th></tr></thead>
+            <tbody>
+              {recentDays.map(day => (
+                <tr key={day.date}>
+                  <th scope="row">{day.date.slice(5)}</th>
+                  <td>{formatNutrientCoverage(day.nutrients.sodium)}</td>
+                  <td>{formatNutrientCoverage(day.nutrients.protein)}</td>
+                  <td>{day.items.length ? (day.confirmedComplete ? 'Confirmed' : 'Partial') : (day.drinks.length ? 'Drinks only' : 'No records')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
       </section>
 
-      <section className="history-report-panel" aria-live="polite" aria-labelledby="history-report-title">
-        <header className="history-report-heading">
+      <section className="history-report-panel" inert={Boolean(opening)} aria-labelledby="history-report-title">
+        <header className="history-report-heading" aria-live="polite">
           <span>{selectedDate === today ? "Today" : "Daily report"}</span>
-          <h2 id="history-report-title">{dateFromKey(selectedDate).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</h2>
-          <p>{selectedComplete ? (dayRecords[selectedDate]?.profile ? "Recording confirmed · targets saved at confirmation" : "Recording confirmed · no target snapshot") : "Recording not confirmed · recorded foods only"}</p>
+          <h2 id="history-report-title">{reportTitle}</h2>
+          {hasFood && (
+            <p>{selectedComplete ? 'Recording confirmed' : 'Unconfirmed · recorded foods only'} · {selectedReport.targetSource}</p>
+          )}
         </header>
 
-        <p className="field-note">Targets: {review?.targetSource}. {selectedComplete ? 'You confirmed this day’s food record.' : 'This day is not confirmed complete; amounts describe recorded foods only.'}</p>
         {selectedReport.items.some(e => e.source === 'recipe') && <p className="field-note">Older recipe records use the current recipe values. Their original nutrition was not saved separately.</p>}
-        <div className="history-nutrition-grid">
+        {hasFood && preferences.trackedNutrients.length > 0 && <div className="history-nutrition-grid">
           {preferences.trackedNutrients.includes('calories') && <NutritionCard
             label="Calories"
-            value={formatNutrientCoverage(selectedReport.coverage.calories, 'kcal', 0)}
-            status={nutrientDisplay(selectedReport.coverage.calories).note}
+            value={formatNutrientCoverage(selectedReport.nutrients.calories, 'kcal', 0)}
+            status={nutrientNote(selectedReport.nutrients.calories, 'kcal')}
           />}
           {preferences.trackedNutrients.includes('sodium') && <NutritionCard
             label="Sodium"
-            value={formatNutrientCoverage(selectedReport.coverage.sodium, 'mg', 0)}
+            value={formatNutrientCoverage(selectedReport.nutrients.sodium, 'mg', 0)}
             progress={sodiumState.ratio}
-            status={`${sodiumState.status}${sodiumState.hasValidTarget ? ` · Saved limit: ${formatAmount(profile.sodiumTargetMg)} mg` : ''}`}
+            status={!hasTargetContext && selectedReport.nutrients.sodium.complete ? null : `${sodiumState.status}${sodiumState.hasValidTarget ? ` · Saved limit: ${formatAmount(profile.sodiumTargetMg)} mg` : ''}`}
           />}
           {preferences.trackedNutrients.includes('protein') && <NutritionCard
             label="Protein"
-            value={formatNutrientCoverage(selectedReport.coverage.protein, 'g', 1)}
+            value={formatNutrientCoverage(selectedReport.nutrients.protein, 'g', 1)}
             progress={proteinState.ratio}
-            status={`${proteinState.status}${proteinState.hasValidTarget ? ` · Saved range: ${formatAmount(profile.proteinMinG)}–${formatAmount(profile.proteinMaxG)} g` : ''}`}
+            status={!hasTargetContext && selectedReport.nutrients.protein.complete ? null : `${proteinState.status}${proteinState.hasValidTarget ? ` · Saved range: ${formatAmount(profile.proteinMinG)}–${formatAmount(profile.proteinMaxG)} g` : ''}`}
           />}
           {NUTRIENTS.filter(nutrient => preferences.trackedNutrients.includes(nutrient.key) && !['calories', 'sodium', 'protein'].includes(nutrient.key)).map(nutrient => {
-            const info = selectedReport.coverage[nutrient.key];
-            const target = preferences.nutrientTargets[nutrient.key];
-            return <NutritionCard key={nutrient.key} label={nutrient.label} value={formatNutrientCoverage(info, nutrient.unit, 2)} status={`${nutrientDisplay(info).note}${target ? ` · Saved target: ${target.min ?? '—'}–${target.max ?? '—'} ${nutrient.unit}/day` : ''}`} />;
+            const info = selectedReport.nutrients[nutrient.key];
+            return <NutritionCard key={nutrient.key} label={nutrient.label}
+              value={formatNutrientCoverage(info, nutrient.unit, 2)} status={nutrientNote(info, nutrient.unit)} />;
           })}
-        </div>
+        </div>}
 
-        {selectedDate <= today && selectedReport.items.length > 0 && onToggleComplete && (
+        {selectedDate <= today && hasFood && onToggleComplete && (
           <button type="button" className="secondary-button" onClick={() => onToggleComplete(selectedDate)}>
             {selectedComplete ? 'Reopen this day' : 'Confirm food and drinks for this day'}
           </button>
         )}
         {selectedDate > today && <p className="field-note">Food and drinks can be recorded through today.</p>}
-        <FluidTracker key={selectedDate} date={selectedDate} records={dayRecords[selectedDate]?.fluids || []} entries={selectedReport.items} targetMl={profile.fluidTargetMl} onSave={selectedDate <= today ? onSaveFluids : undefined} />
+        <FluidTracker ref={fluidForm} key={selectedDate} date={selectedDate} records={dayRecords[selectedDate]?.fluids || []} entries={selectedReport.items} targetMl={profile.fluidTargetMl} onSave={selectedDate <= today ? onSaveFluids : undefined} />
 
         <section className="history-meals-report" aria-labelledby="history-meals-title">
           <header>
@@ -301,9 +266,21 @@ export default function HistoryView({ entries, recipesById, profile: currentProf
           )}
         </section>
 
-        {selectedReport.items.length > 0 && <section className="history-food-items" aria-label="Foods recorded on selected date"><h3>Food details & corrections</h3>{selectedReport.items.map(entry => { const food = entry.source === 'custom' ? entry.customFood : recipesById[entry.recipeId]; const model = food?.recipeCustomization; return <article key={entry.id}><div><strong>{food?.name || 'Unresolved food'}</strong><small>{mealLabel(entry)} · {entry.time || 'Time not recorded'}{entry.time && entry.timeSource !== 'user-recorded' ? entry.timeSource === 'recording-time' ? ' (logging time)' : ' (scheduled time)' : ''} · {formatAmount(entry.servings, 2)} servings</small>{model && Object.keys(model.overrides).length > 0 && <details className="recorded-ingredients-preview"><summary>Ingredients recorded for this meal</summary><ul>{model.ingredients.map((row, index) => { const current = ingredientAmount(row, model.overrides[index], entry.servings); return <li key={index}>{row.text}: {formatAmount(current.amount, 2)} {current.unit === 'count' ? 'pieces' : current.unit}</li>; })}</ul></details>}</div><button className="secondary-button" onClick={() => onEdit?.(entry)}>Edit<span className="sr-only"> {food?.name || 'food'}</span></button></article>; })}</section>}
-        <p className="history-report-note"><Info aria-hidden="true" /> Totals describe recorded food only. Review includes incomplete logs, estimated food, or values outside saved targets. A green mark does not certify nutritional adequacy.</p>
-        <p className="history-privacy">Confirmed food records are saved to your private cloud account. Care-team accounts can read them only when you grant access.</p>
+        {hasFood && (
+          <section className="history-food-items" aria-label="Foods recorded on selected date">
+            <h3>Food details & corrections</h3>
+            {selectedReport.items.map(entry => (
+              <RecordedFood key={entry.id} entry={entry} onEdit={onEdit}
+                food={entry.source === 'custom' ? entry.customFood : recipesById[entry.recipeId]} />
+            ))}
+            <p className="history-report-note">
+              <Info aria-hidden="true" />
+              Totals cover recorded foods only. Review includes incomplete logs, estimates and values outside saved targets.
+              A green check does not certify nutritional adequacy.
+            </p>
+          </section>
+        )}
+        <p className="history-privacy">A connected dietitian can read your food log, including unconfirmed days, while you share it with them.</p>
       </section>
     </main>
   );

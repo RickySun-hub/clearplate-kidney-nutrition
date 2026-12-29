@@ -21,6 +21,7 @@ const journalRead = process.env.TEST_LEGACY === 'read';
 const journalV2 = !journalRead && process.env.TEST_LEGACY !== '1';
 const browser=await chromium.launch({channel:process.env.CHROME_CHANNEL || 'chrome'});
 const errors=[];
+let reviewGate;
 const accounts=['patient','rd','reviewer'].map((name,i)=>({id:id(i+1),email:name+'@example.invalid'}));
 const btn=(p,name)=>p.getByRole('button',{name,exact:true});
 async function pageFor(user,path,width){
@@ -42,6 +43,9 @@ async function pageFor(user,path,width){
   if(path.endsWith('/token') && body.email===user.email)return ok({access_token:'synthetic-'+user.id,expires_in:3600});
   if(req.headers().authorization!=='Bearer synthetic-'+user.id)return route.fulfill({status:401,json:{}});
   if(path.endsWith('/user'))return ok(user);
+  if (reviewGate && user === accounts[1] && path.endsWith('/journal_action') && body.action === 'days') {
+    await reviewGate;
+  }
   const param=k=>u.searchParams.get(k)?.slice(3);
   try{
    const result=await db.transaction(async tx=>{
@@ -135,6 +139,26 @@ try{
    await rd.locator('.rd-nutrient-options').getByLabel(name,{exact:true}).uncheck();
  }
  await rd.locator('.rd-tools > summary').click();
+ if (journalV2) {
+   const from = rd.locator('.rd-range input[type=date]').first();
+   const through = rd.locator('.rd-range input[type=date]').last();
+   let resume;
+   reviewGate = new Promise(resolve => { resume = resolve; });
+   const requested = rd.waitForRequest(request => request.url().endsWith('/journal_action') &&
+     request.method() === 'POST' && request.postDataJSON().action === 'days');
+   try {
+     await from.fill(await through.inputValue());
+     const req = await requested;
+     assert.deepEqual(req.postDataJSON().payload.dates, [await through.inputValue()]);
+     await rd.getByText('Loading the selected dates…').waitFor();
+     for (const format of ['JSON', 'CSV']) assert.ok(await btn(rd, 'Export ' + format).isDisabled());
+   } finally {
+     resume();
+     reviewGate = null;
+   }
+   await rd.getByText('Loading the selected dates…').waitFor({ state: 'hidden' });
+   console.log('PASS exports wait for the selected range');
+ }
  const exported=async format=>{
    const download=rd.waitForEvent('download');
    await btn(rd,'Export '+format).click();
@@ -192,6 +216,16 @@ try{
  assert.equal(logged.customFood.protein,6);
  assert.equal(logged.customFood.sodium,null);
  assert.equal(JSON.stringify(logged).includes('data:image'),false);
+ // Rehydrate from the journal, not the page's in-memory copy of the entry.
+ await btn(patient,'History').click();
+ await patient.locator('.history-calendar-grid').waitFor();
+ await patient.reload();
+ await btn(patient,'Edit Sample grain').waitFor();
+ const current=patient.getByRole('grid').getByRole('button',{pressed:true});
+ assert.equal(await current.getAttribute('data-status'),'review');
+ assert.match(await current.getAttribute('aria-label'),/Sodium .* subtotal · incomplete/);
+ assert.equal(await patient.locator('.history-food-items article').count(),2);
+ await layout(patient,'reloaded history');
  assert.deepEqual(errors,[]);
  console.log('PASS food review, separate photo, approved search and log on',journalV2 ? 'daily journal' : journalRead ? 'projected legacy journal' : 'legacy journal');
 }catch(e){console.error(e.message,e.stack?.split('\n').slice(-2));process.exitCode=1}

@@ -25,21 +25,3 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.readable-nutrition-history .history-nutrition-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
-}
-.readable-nutrition-history .history-nutrition-card > strong {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.4;
-}
-.readable-nutrition-history .history-nutrition-card > small {
-  font-size: 12px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.readable-nutrition-history .history-meal-report-row > *,
-.readable-nutrition-history .history-nutrition-card > span { min-width: 0; overflow-wrap: anywhere; }
-@media (max-width: 600px) {
-  .readable-nutrition-history .history-nutrition-grid { grid-template-columns: minmax(0, 1fr); }
-}

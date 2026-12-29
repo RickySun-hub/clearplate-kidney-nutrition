@@ -15,6 +15,9 @@ test('scheduled check verifies auth and makes three row-free database queries', 
   const res = response();
   await handler(request(), res);
   assert.equal(res.statusCode, 200);
+  assert.equal(res.body.scope, 'connectivity');
+  assert.equal(res.body.journalChecked, false);
+  assert.equal(res.body.auth, true);
   assert.equal(res.body.databaseChecks, 3);
   assert.equal(res.headers['Cache-Control'], 'no-store');
   assert.equal(calls.length, 4);
@@ -58,6 +61,9 @@ test('auth failure stops database queries and does not report success', async ()
   const res = response();
   await createCloudHealthHandler({ env, fetchImpl: async () => { calls++; return new Response('private upstream details', { status: 521 }); } })(request(), res);
   assert.equal(calls, 1);
+  assert.equal(res.body.auth, false);
+  assert.equal(res.body.databaseChecks, 0);
+  assert.equal(res.body.journalChecked, false);
   assert.equal(res.statusCode, 503);
   assert.ok(!JSON.stringify(res.body).includes('private'));
 });
@@ -72,6 +78,9 @@ test('database failures and network failures produce sanitized failure responses
       return new Response('private database details', { status: 403 });
     } })(request(), res);
     assert.equal(calls, 2);
+    assert.equal(res.body.auth, true);
+    assert.equal(res.body.databaseChecks, 0);
+    assert.equal(res.body.journalChecked, false);
     assert.equal(res.statusCode, 503);
     assert.ok(!JSON.stringify(res.body).includes('private'));
   }

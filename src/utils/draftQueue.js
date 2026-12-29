@@ -11,10 +11,10 @@ export function createDraftQueue(owner, storage = deviceStorage()) {
   const prefix = 'renalsync-pending:' + owner;
   const belongsToOwner = key => key === prefix || key?.startsWith(prefix + ':');
   let warning = '';
-  function stage(base, record, version, intent) {
+  function stage(base, record, version, intent, scope) {
     const key = prefix + ':' + crypto.randomUUID();
     const data = { version, intent, role: record.profile.accountRole, createdAt: Date.now(),
-      patch: packJournalPatch(journalPatch(version == null ? null : base, record)) };
+      patch: packJournalPatch(journalPatch(version == null ? null : base, record, scope)) };
     const serialized = JSON.stringify(data);
     let durable = false;
     try {

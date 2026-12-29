@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { localDateKey } from '../utils/nutrition.js';
+import { immutableJournal } from '../utils/journalWindow.js';
 import { defaultProfile } from '../data/defaultProfile.js';
 import { createDraftQueue, resolveDraft } from '../utils/draftQueue.js';
 import { normalizeEntryOrder } from '../utils/meals.js';
@@ -11,8 +13,8 @@ function openRecord(source, defaultRole) {
   const entries = normalizeEntryOrder(original);
   const profile = normalizeProfileDraft(source?.profile || defaultProfile);
   if (defaultRole && !profile.accountRole) profile.accountRole = defaultRole;
-  return { profile, entries, dayRecords: normalizeConfirmedDays(original, entries, source?.dayRecords),
-    customRecipes: source?.customRecipes || [], customRecipeDetails: source?.customRecipeDetails || {} };
+  return immutableJournal({ profile, entries, dayRecords: normalizeConfirmedDays(original, entries, source?.dayRecords),
+    customRecipes: source?.customRecipes || [], customRecipeDetails: source?.customRecipeDetails || {} });
 }
 
 export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
@@ -70,6 +72,7 @@ export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
 
   function present(account, row) {
     const next = openRecord(row?.record, account.defaultRole);
+    account.scope = row?.scope;
     account.record = next;
     account.version = row?.updated_at ?? null;
     setRecord(next);
@@ -77,7 +80,7 @@ export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
     setStatus(account.session.localPreview ? 'Saved on this device for preview.' : 'Your changes save automatically.');
     for (const receipt of account.queue.list()) {
       try {
-        if (row && resolveDraft(receipt, next, account.version) === next) release(account, receipt);
+        if (row && !row.scope && resolveDraft(receipt, next, account.version) === next) release(account, receipt);
       } catch { /* Keep malformed or conflicting input available for download. */ }
     }
     const initial = refreshDrafts(account);
@@ -106,7 +109,9 @@ export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
     if (!account) { setStatus(''); return; }
     setStatus(session.localPreview ? 'Opening the local preview…' : 'Loading your private cloud record…');
     try {
-      const row = await session.client.own();
+      // Recovery and an explicit full refresh need the complete ordered record.
+      const full = force || volatile.current.has(account.owner) || account.queue.list().length > 0;
+      const row = await session.client.own(full ? undefined : { recent: localDateKey() });
       if (active.current === account) present(account, row);
     } catch (error) {
       if (active.current !== account) return;
@@ -116,16 +121,63 @@ export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
     }
   }
 
-  async function persist(profile, entries, dayRecords = record.dayRecords, library = record) {
+  // Only the explicit "usual foods" voice request needs insertion history
+  // beyond this window. A read projection must not replace the edit baseline.
+  async function usualEntries() {
+    if (!target || !isCurrent()) throw Error('Sign in to review prior foods.');
+    if (!target.scope) return target.record.entries;
+    const version = target.version;
+    const row = await target.session.client.read(target.owner);
+    if (!isCurrent() || row?.updated_at !== version || target.version !== version) {
+      throw Error('Your record changed. Refresh before reviewing prior foods.');
+    }
+    return row.record.entries;
+  }
+
+  function needsMonth(date) {
+    if (!target?.scope) return false;
+    const month = date.slice(0, 7);
+    return Object.keys(target.scope.remaining).some(key => key.startsWith(month));
+  }
+
+  // Resolve backdated edits against the actual destination, including foods
+  // and linked drinks that weren't needed to render the initial dashboard.
+  async function withDates(dates, operation) {
+    if (!target || !isCurrent() || target.busy || target.record !== record) return false;
+    if (!dates.some(needsMonth)) return operation(record, persist);
+    const months = new Set(dates.map(date => date.slice(0, 7)));
+    target.busy = true;
+    let base;
+    try {
+      const row = await target.session.client.expandJournal(months, target.version, target.scope);
+      if (!isCurrent()) return false;
+      base = openRecord(row.record, target.defaultRole);
+      target.record = base;
+      target.scope = row.scope;
+      setRecord(base);
+      setError('');
+    } catch (error) {
+      if (isCurrent()) setError(error.message || 'Could not load that month. Please try again.');
+      return false;
+    } finally { target.busy = false; }
+    return operation(base, (profile, entries, days = base.dayRecords) => commit(base, profile, entries, days, base));
+  }
+
+  function persist(profile, entries, dayRecords = record.dayRecords, library = record) {
+    return commit(record, profile, entries, dayRecords, library);
+  }
+
+  async function commit(base, profile, entries, dayRecords, library) {
     if (!isCurrent()) return false;
-    if (!target || target.busy || target.record !== record) {
+    if (!target || target.busy || target.record !== base) {
       setError('The record changed or a save is in progress. Please retry.'); return false;
     }
     const next = { profile, entries, dayRecords, customRecipes: library.customRecipes, customRecipeDetails: library.customRecipeDetails };
-    const intent = profile === record.profile ? appendIntent(record.entries, record.dayRecords, next) : undefined;
+    const intent = profile === base.profile ? appendIntent(base.entries, base.dayRecords, next) : undefined;
     let draft;
     if (pending && (!intent || pending.key === target.failedKey || target.initialDrafts?.has(pending.key))) {
-      const attempted = pending.version === target.version && resolveDraft(pending, record, target.version);
+      // A partial view can't verify a saved draft's global insertion order.
+      const attempted = !target.scope && pending.version === target.version && resolveDraft(pending, base, target.version);
       if (!attempted || !samePendingRecord(next, attempted)) {
         setError('Resolve the unsynced draft before making another change.'); return false;
       }
@@ -134,13 +186,14 @@ export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
     target.busy = true;
     onNotice(''); setStatus('Saving your changes…');
     try {
-      draft ||= target.queue.stage(record, next, target.version, intent);
+      draft ||= target.queue.stage(base, next, target.version, intent, target.scope);
       target.inFlight = draft;
       if (!draft.durable) volatile.current.set(target.owner, draft);
-      const saved = await target.session.client.save(next, target.version);
+      const saved = await target.session.client.save(next, target.version, target.scope);
       if (!isCurrent()) return false;
       target.version = saved.updated_at;
-      target.record = next;
+      target.record = immutableJournal(next);
+      target.scope = saved.scope;
       target.failedKey = null;
       setRecord(next);
       setError('');
@@ -207,5 +260,5 @@ export function useJournalSync({ onReset, onReady, onNotice, defaultRole }) {
   }
 
   return { record, careSession, cloudReady, cloudLoadError, syncStatus, storageError, recovering, drafts,
-    connectSession, persist, retryPending, canSignOut, sessionEpoch, epoch: target?.epoch, isCurrent };
+    connectSession, persist, needsMonth, withDates, usualEntries, retryPending, canSignOut, sessionEpoch, epoch: target?.epoch, isCurrent };
 }

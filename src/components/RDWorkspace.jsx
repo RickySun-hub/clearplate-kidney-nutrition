@@ -1,3 +1,4 @@
+import { visibleRefresh } from '../utils/visibleRefresh.js';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, RefreshCw, UserPlus } from 'lucide-react';
 import CareInvitations from './CareInvitations';
@@ -17,11 +18,15 @@ export default function RDWorkspace({ client, account, onSignOut, busy, accountM
   const [page, setPage] = useState('patients'), [search, setSearch] = useState(''), [status, setStatus] = useState('all');
   useEffect(() => {
     const review = createPatientReview(client, setState); controller.current = review;
-    let running = false;
-    const refresh = async () => { if (running || document.hidden) return; running = true; try { await review.refresh(); } finally { running = false; } };
-    refresh(); const timer = setInterval(refresh, 15000); window.addEventListener('focus', refresh);
-    return () => { clearInterval(timer); window.removeEventListener('focus', refresh); review.dispose(); };
+    return () => { review.dispose(); };
   }, [client, account.id]);
+  useEffect(() => {
+    // The invitation screen owns its list. A patient chart is closed before
+    // leaving this page and always revalidated on return.
+    if (page !== 'patients') return;
+    const review = controller.current;
+    return visibleRefresh(() => review.refresh(), 15000);
+  }, [client, account.id, page]);
   const directory = patientDirectory(state.patients, state.invitations, account.id);
   const patients = filterPatients(directory, search, status);
   const waiting = directory.filter(patient => patient.noRecord).length;
@@ -29,7 +34,7 @@ export default function RDWorkspace({ client, account, onSignOut, busy, accountM
   const go = next => {
     controller.current?.close();
     setPage(next);
-    if (next === 'patients') void controller.current?.refresh();
+    if (next === page && page === 'patients') void controller.current?.refresh();
   };
   const record = state.record;
   return <main className="rd-workbench">
@@ -37,9 +42,11 @@ export default function RDWorkspace({ client, account, onSignOut, busy, accountM
     {demo && <section className="rd-demo-banner" role="note"><h2 className="rd-greeting">{greeting}{firstName ? `, RD ${firstName}` : ''}.</h2><strong>RD demo · Simulated patients</strong><span>Explore fictional food logs and nutrition summaries. No real patient records are connected. Invitations and sharing are unavailable in this demo.</span></section>}
     {accountMessage && <p className="rd-feedback" role="status">{accountMessage}</p>}
     {state.error && <div className="rd-feedback" role="alert">{state.error}<button onClick={() => controller.current?.refresh()}>Retry</button></div>}
-    {page !== 'patients' ? <section className="rd-directory-page"><button className="rd-back" onClick={() => go('patients')}><ArrowLeft size={17} />Patients</button><CareInvitations key={`${account.id}-${page}`} client={client} account={account} isRD initialFormOpen={page === 'invite'} onChanged={() => controller.current?.refresh()} /></section>
+    {page !== 'patients' ? <section className="rd-directory-page"><button className="rd-back" onClick={() => go('patients')}><ArrowLeft size={17} />Patients</button><CareInvitations key={`${account.id}-${page}`} client={client} account={account} isRD initialFormOpen={page === 'invite'} /></section>
       : state.selectedId ? state.opening ? <section className="rd-empty" aria-busy="true"><button className="rd-back" onClick={() => controller.current?.close()}><ArrowLeft size={17} />Patients</button><p role="status">Opening patient file…</p></section>
-      : record && <RDDashboard key={state.selectedId} entries={record.entries} profile={record.profile} dayRecords={record.dayRecords} recipesById={Object.fromEntries([...baseRecipes, ...(record.customRecipes || [])].map(r => [r.id, r]))} sharedIdentity={state.selectedId} updatedAt={state.updatedAt} onBack={() => controller.current?.close()} />
+      : record && <RDDashboard key={state.selectedId}
+          loadedRange={state.range} changing={state.changing}
+          onRangeChange={(start, end) => controller.current?.changeRange(start, end)} entries={record.entries} profile={record.profile} dayRecords={record.dayRecords} recipesById={Object.fromEntries([...baseRecipes, ...(record.customRecipes || [])].map(r => [r.id, r]))} sharedIdentity={state.selectedId} updatedAt={state.updatedAt} onBack={() => controller.current?.close()} />
       : <section className="rd-directory-page" aria-labelledby="rd-directory-title">
         <div className="rd-directory-title"><div><h1 id="rd-directory-title">Patients</h1><p>Open a shared record to review its food log. Changes refresh every 15 seconds.</p></div><button className="secondary-button" disabled={demo} onClick={() => go('invite')}><UserPlus size={17} />Invite patient</button></div>
         {!state.loading && (pending > 0 || waiting > 0) && <aside className="rd-followups" aria-label="Connection follow-up"><strong>Follow-up</strong>{pending > 0 && <button onClick={() => go('invitations')}>{pending} invitation{pending === 1 ? '' : 's'} awaiting acceptance<ArrowUpRight size={15} /></button>}{waiting > 0 && <button onClick={() => { setSearch(''); setStatus('waiting'); }}>{waiting} connected patient{waiting === 1 ? '' : 's'} awaiting a shared record<ArrowUpRight size={15} /></button>}</aside>}

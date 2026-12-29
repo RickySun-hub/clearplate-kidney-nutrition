@@ -1,14 +1,16 @@
+import { visibleRefresh } from '../utils/visibleRefresh.js';
+import { lazySection } from './LazySection';
 import { Smartphone } from 'lucide-react';
 import GoogleMark from './GoogleMark';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { createCareCloud } from '../utils/careCloud';
 import { signOutAccount } from '../utils/accountNavigation.js';
 import './care-connection.css';
 
-const CareInvitations = lazy(() => import('./CareInvitations'));
-const ReviewedRDAccessGate = lazy(() => import('./RDAccessGate').then(module => ({ default: module.ReviewedRDAccessGate })));
+const CareInvitations = lazySection('invitations', () => import('./CareInvitations'));
+const ReviewedRDAccessGate = lazySection('the dietitian workspace', () => import('./RDAccessGate').then(module => ({ default: module.ReviewedRDAccessGate })));
 
-export default function CareConnection({ onBack, backLabel="Back to Today", initialNotice="", mode = 'patient', requestedMode = 'signin', onAuthModeChange, onGoogleAvailability, onSync, syncStatus, onReviewRecord, onSessionChange, onVerifying, onInvitationCount, onSignOut }) {
+export default function CareConnection({ activePage = true, onBack, backLabel="Back to Today", initialNotice="", mode = 'patient', requestedMode = 'signin', onAuthModeChange, onGoogleAvailability, onSync, syncStatus, onReviewRecord, onSessionChange, onVerifying, onInvitationCount, onSignOut }) {
   const client = useRef(null);
   const mountedRef = useRef(false);
   const busyRef = useRef(false);
@@ -136,19 +138,10 @@ export default function CareConnection({ onBack, backLabel="Back to Today", init
         }
       }
     };
-    const check = () => { if (!document.hidden && !busyRef.current && !verifying.current) void refresh(); };
-    void refresh();
-    const timer = setInterval(check, 15000);
-    window.addEventListener('online',check);
-    window.addEventListener('focus',check);
-    document.addEventListener('visibilitychange',check);
-    return () => {
-      version++;
-      clearInterval(timer);
-      window.removeEventListener('online',check);
-      window.removeEventListener('focus',check);
-      document.removeEventListener('visibilitychange',check);
-    };
+    const stop = visibleRefresh(refresh, 15000, {
+      blocked: () => busyRef.current || verifying.current,
+    });
+    return () => { version++; stop(); };
   }, [isRD, account?.id, connectionVersion]);
   async function action(operation) {
     if (busyRef.current || verifying.current || !mountedRef.current) return;
@@ -232,7 +225,7 @@ export default function CareConnection({ onBack, backLabel="Back to Today", init
     </form>}
     {account && <>
       <details className="care-account-details"><summary>Account & patient access</summary><div className="care-account"><strong>{account.email || account.phone || 'Signed-in account'}</strong><label>Your account ID<input readOnly value={account.id} onFocus={(event) => event.target.select()} /></label><button disabled={busy} type="button" onClick={logOut}>Log out</button></div><p className="care-help">This identifies your signed-in account. To switch accounts, log out first.</p></details>
-      <Suspense fallback={<p role="status">Loading invitations…</p>}><CareInvitations key={account.id} client={client.current} account={account} isRD={false}
+      <Suspense fallback={<p role="status">Loading invitations…</p>}><CareInvitations activePage={activePage} key={account.id} client={client.current} account={account} isRD={false}
         refreshKey={connectionVersion}
         onConnections={rows=>{
           setConnections(rows.filter(i=>i.owner_id===account.id && i.status==='accepted' && i.active && i.reviewed_sender));

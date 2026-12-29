@@ -15,7 +15,7 @@ import { profileSummaries } from '../utils/profileSummaries.js';
 const COMMON_NUTRIENT_KEYS = ['calories', 'protein', 'sodium', 'potassium', 'phosphorus', 'carbs', 'fat', 'fiber', 'calcium', 'magnesium'];
 const profileDraft = profile => ({ ...normalizeOnboardingDraft(normalizeProfileDraft(profile)), ...normalizeNutrientPreferences(profile) });
 
-export default function ProfileDrawer({ open, profile, saveError, onClose, onSave, onOpenAccount, onOpenDietitian, onOpenPatient, onOpenFoodReview, onSignOut }) {
+export default function ProfileDrawer({ navigation, open, profile, saveError, onClose, onSave, onOpenAccount, onOpenDietitian, onOpenPatient, onOpenFoodReview, onSignOut }) {
   const [draft, setDraft] = useState(() => profileDraft(profile));
   const initialDraftRef = useRef(profileDraft(profile));
   const [editingRestrictions, setEditingRestrictions] = useState(false);
@@ -96,7 +96,10 @@ export default function ProfileDrawer({ open, profile, saveError, onClose, onSav
     if (!callback) return;
     submittingRef.current = true; setPending(true); setSubmissionError('');
     try {
-      if (await callback() === false) { setSubmissionError('This action could not be completed. Please try again.'); return; }
+      if (await callback() === false) {
+        if (action !== 'foodReview') setSubmissionError('This action could not be completed. Please try again.');
+        return;
+      }
       onClose();
     } catch (error) { setSubmissionError(error.message || 'This action could not be completed. Please try again.'); }
     finally { submittingRef.current = false; setPending(false); }
@@ -116,6 +119,7 @@ export default function ProfileDrawer({ open, profile, saveError, onClose, onSav
     <div className="modal-backdrop profile-backdrop" role="presentation" onMouseDown={requestClose}>
       <form ref={dialogRef} className="profile-drawer profile-compact" role="dialog" aria-modal="true" aria-labelledby="profile-title" tabIndex="-1" aria-busy={pending} onMouseDown={(event) => event.stopPropagation()} onSubmit={save}>
         <header className="modal-header"><div><h2 id="profile-title">Your profile</h2><p>Your details, preferences and account settings.</p></div><button className="icon-button" type="button" disabled={pending} onClick={requestClose} aria-label="Close profile"><X /></button></header>
+        {navigation}
 
         {pendingAction && <section className="profile-unsaved" role="alert" aria-labelledby="profile-unsaved-title"><h3 id="profile-unsaved-title">You have unsaved changes</h3><p>Save your profile or discard these edits before {pendingAction === 'logout' ? 'logging out' : pendingAction === 'close' ? 'closing it' : 'opening another view'}.</p><div><button ref={decisionRef} className="primary-button" type="button" disabled={pending} onClick={continueAfterSave}>Save and continue</button><button className="secondary-button" type="button" disabled={pending} onClick={() => { const action = pendingAction; setDraft(initialDraftRef.current); setPendingAction(null); void runAction(action); }}>Discard changes</button><button className="secondary-button" type="button" disabled={pending} onClick={() => setPendingAction(null)}>Keep editing</button></div></section>}
 

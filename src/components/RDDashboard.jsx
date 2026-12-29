@@ -65,9 +65,9 @@ function DayNutritionRow({ day, nutrient, recipesById, rows, showEvidence }) {
   </article>;
 }
 
-export default function RDDashboard({ entries = [], recipesById = {}, profile = {}, dayRecords = {}, sharedIdentity, updatedAt, onBack }) {
-  const [end, setEnd] = useState(localDateKey);
-  const [start, setStart] = useState(() => { const date = new Date(); date.setDate(date.getDate() - 6); return localDateKey(date); });
+export default function RDDashboard({ entries = [], recipesById = {}, profile = {}, dayRecords = {}, sharedIdentity, updatedAt, onBack, loadedRange, changing, onRangeChange }) {
+  const [end, setEnd] = useState(() => loadedRange?.end || localDateKey());
+  const [start, setStart] = useState(() => { if (loadedRange) return loadedRange.start; const date = new Date(); date.setDate(date.getDate() - 6); return localDateKey(date); });
   const [tab, setTab] = useState('overview');
   const [qualityDate, setQualityDate] = useState(null);
   const showEvidence = date => { setQualityDate(date); setTab('quality'); };
@@ -76,6 +76,13 @@ export default function RDDashboard({ entries = [], recipesById = {}, profile = 
   const [metric, setMetric] = useState('sodium');
   const [imported, setImported] = useState(null), [importError, setImportError] = useState('');
   const range = reviewDateRange(start, end);
+  const loadingRange = changing || (loadedRange && (start !== loadedRange.start || end !== loadedRange.end));
+  function chooseRange(from, through) {
+    setStart(from);
+    setEnd(through);
+    setQualityDate(null);
+    if (!reviewDateRange(from, through).error) onRangeChange?.(from, through);
+  }
   const daily = useMemo(() => reviewDays(entries, recipesById, profile, dayRecords, start, end), [entries, recipesById, profile, dayRecords, start, end]);
   const filtered = useMemo(() => range.error ? [] : entries.filter(e => e.date >= start && e.date <= end).sort((a, b) => `${a.date} ${a.time || ''}`.localeCompare(`${b.date} ${b.time || ''}`)), [entries, start, end, range.error]);
   const nutrients = NUTRIENTS.filter(n => selected.includes(n.key));
@@ -102,6 +109,7 @@ export default function RDDashboard({ entries = [], recipesById = {}, profile = 
     return index;
   }, [rows]);
   function exportReport(format) {
+    if (range.error || loadingRange) return;
     const report = createDeviceReport({ start, end, selected, rows, daily, includeWords, coverage: nutrientCoverage(filtered, recipesById) });
     const name = `nepholio-${start}-${end}.${format}`;
     if (format === 'csv') download(name, reportCsv(report), 'text/csv;charset=utf-8');
@@ -116,16 +124,16 @@ export default function RDDashboard({ entries = [], recipesById = {}, profile = 
     <header className="rd-review-header">
       <button className="rd-back" onClick={onBack}><ArrowLeft size={17} />Patients</button>
       <div className="rd-identity"><div><h1 id="rd-patient-title">{profile.name || 'Name not recorded'}</h1><p>{[profile.condition, profile.stage, profile.treatment].filter(Boolean).join(' · ') || 'Profile details not recorded'}</p></div><div className="rd-updated"><span>Record updated</span><strong>{timestamp(updatedAt)}</strong><small>File {sharedIdentity?.slice(0, 8)}</small></div></div>
-      <div className="rd-range"><label>From<input type="date" value={start} onChange={e => setStart(e.target.value)} /></label><label>Through<input type="date" value={end} onChange={e => setEnd(e.target.value)} /></label>
+      <div className="rd-range"><label>From<input type="date" value={start} onChange={e => chooseRange(e.target.value, end)} /></label><label>Through<input type="date" value={end} onChange={e => chooseRange(start, e.target.value)} /></label>
         <details className="rd-tools"><summary><Download size={16} />Export & report tools</summary><div><p>Includes dates, food and serving details, sources, timestamps and {selected.length} selected nutrients. JSON also includes daily recording and meal confirmations. Choose nutrients in Food log.</p>
         <label><input type="checkbox" checked={includeWords} onChange={event => setIncludeWords(event.target.checked)} /> Include patient conversations in exports</label>
-        <button disabled={!!range.error} onClick={() => exportReport('csv')}>Export CSV</button>
-        <button disabled={!!range.error} onClick={() => exportReport('json')}>Export JSON</button>
+        <button disabled={Boolean(range.error || loadingRange)} onClick={() => exportReport('csv')}>Export CSV</button>
+        <button disabled={Boolean(range.error || loadingRange)} onClick={() => exportReport('json')}>Export JSON</button>
         <details><summary>Preview a saved JSON report</summary><label>Local report<input type="file" accept=".json,application/json" onChange={importReport} /></label>{importError && <p role="alert">{importError}</p>}{imported && <><p>{imported.rows.length} items · local preview, not this patient’s cloud record</p><button onClick={() => setImported(null)}>Clear preview</button><div className="rd-imported">{imported.rows.map((r, i) => <details key={i}><summary>{r.date} · {r.name} · {formatAmount(r.servings, 2)} servings</summary><p>Meal time: {r.time || 'Unknown'}</p><dl>{nutrients.map(n => <div key={n.key}><dt>{n.label}</dt><dd>{formatAmount(r.nutrients[n.key], 2)} {n.unit}</dd></div>)}</dl><Words turns={r.conversation} /></details>)}</div></>}</details></div></details>
       </div>
     </header>
     <nav className="rd-tabs" aria-label="Patient review sections">{[['overview', 'Overview'], ['food', 'Food log'], ['quality', 'Sources & confidence']].map(([id, label]) => <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>{label}</button>)}</nav>
-    {range.error ? <div className="rd-empty" role="alert">{range.error}</div> : <div className="rd-panel" key={`${start}-${end}-${tab}`}>
+    {range.error ? <div className="rd-empty" role="alert">{range.error}</div> : loadingRange ? <p role="status">Loading the selected dates…</p> : <div className="rd-panel" key={`${start}-${end}-${tab}`}>
       {tab === 'overview' && <>
         <div className="rd-section-heading"><div><h2>Recorded nutrition</h2><p>{daily.filter(d => d.items.length).length} of {daily.length} days have food records · {daily.filter(d => d.confirmedComplete).length} confirmed complete by the patient</p></div><label>Nutrient<select value={metric} onChange={e => setMetric(e.target.value)}>{NUTRIENTS.map(n => <option key={n.key} value={n.key}>{n.label} ({n.unit})</option>)}</select></label></div>
         <p className="rd-muted">Select a recorded amount to see which meals and foods contributed. Select a status to check completeness.</p>

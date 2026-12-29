@@ -46,7 +46,11 @@ python3 -B scripts/import-usda.test.py
 pnpm build
 ```
 
-The extended checks use Playwright, Chrome and PGlite in a separate test environment. The tested versions are Playwright 1.62.1 and `@electric-sql/pglite` 0.5.16. The scripts load these optional modules through Node's `createRequire`. They can be supplied through `NODE_PATH` without changing app dependencies. The SQL suite uses a disposable in-memory database with synthetic authentication. Browser tests intercept the backend and use separate browser contexts.
+The extended checks use Playwright, Chrome and PGlite in a separate test environment. The tested versions are Playwright 1.65.1 and `@electric-sql/pglite` 0.5.16. The scripts load these optional modules through Node's `createRequire`. They can be supplied through `NODE_PATH` without changing app dependencies. The SQL suite uses a disposable in-memory database with synthetic authentication. Browser tests intercept the backend and use separate browser contexts.
+
+Run `pnpm test:release` before publishing. It builds into a temporary directory, starts a loopback preview and runs the unit, food data, PostgreSQL and browser checks in all three storage modes. It exits on the first failed suite and prints just the check name, outcome and elapsed milliseconds. Run the individual command locally for diagnosis. No production account, key or deployment is needed.
+
+The authenticated `/api/cloud-health` response reports connectivity only. The fields `scope: "connectivity"` and `journalChecked: false` distinguish its authentication and row-free database requests from the isolated journal release tests.
 
 ```sh
 pnpm test:sql
@@ -59,7 +63,7 @@ TEST_LEGACY=read pnpm test:care
 TEST_LEGACY=1 pnpm test:care
 ```
 
-For production bundle checks, serve the build with `pnpm preview --port 4318 --strictPort` and set `TEST_PORT=4318` for each browser command. For the standalone preview smoke check, use `TEST_PRODUCTION=1 TEST_PORT=4318 node scripts/browser-preview.mjs`. `CHROME_CHANNEL` selects the installed browser channel. These checks do not verify a deployed service, real email delivery, provider sign-in, transcription or clinical content.
+For the module outage and retry checks, run `TEST_PORT=4318 pnpm test:resilience` against the production build. For production bundle checks, serve the build with `pnpm preview --port 4318 --strictPort` and set `TEST_PORT=4318` for each browser command. For the standalone preview smoke check, use `TEST_PRODUCTION=1 TEST_PORT=4318 node scripts/browser-preview.mjs`. `CHROME_CHANNEL` selects the installed browser channel. These checks do not verify a deployed service, real email delivery, provider sign-in, transcription or clinical content.
 
 ## Historical material
 

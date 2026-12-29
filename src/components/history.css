@@ -1,0 +1,238 @@
+.history-calendar-page {
+  display: grid;
+  grid-template-columns: minmax(0, .96fr) minmax(0, 1.04fr);
+  gap: 24px;
+  background: white;
+}
+.history-calendar-panel, .history-report-panel { min-width: 0; }
+.history-calendar-panel { padding: 24px 22px 20px; }
+.history-report-panel {
+  container: report / inline-size;
+  padding: 26px 28px 22px;
+  border-left: 1px solid var(--border);
+}
+.history-panel-heading h1 { margin: 0; }
+
+/* Keep the full cell clickable. Only recorded dates need a marker. */
+.history-month-controls { display: flex; align-items: center; gap: 6px; margin: 24px 0 12px; }
+.history-month-controls > div { min-width: 0; margin-right: auto; }
+.history-month-controls h2 { margin: 0; font-size: 20px; line-height: 1.3; letter-spacing: -.025em; }
+.history-month-controls span { color: var(--muted); font-size: 13px; }
+.history-month-controls button {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--green-800);
+  cursor: pointer;
+}
+.history-month-controls .history-today-button {
+  padding: 0 16px;
+  background: var(--green-50);
+  font-size: 14px;
+  font-weight: 650;
+}
+.history-month-controls svg { width: 19px; height: 19px; }
+.history-calendar-grid {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.history-calendar-grid th {
+  padding: 10px 0 12px;
+  font-weight: 550;
+  font-size: 13px;
+  text-align: center;
+  color: var(--green-700);
+  border-bottom: 1px solid var(--border);
+}
+.history-calendar-grid td { padding: 0; }
+.history-calendar-grid tbody tr:first-child td { padding-top: 8px; }
+.history-calendar-day {
+  --diameter: 39px;
+  --offset: 14px;
+  display: grid;
+  position: relative;
+  width: 100%;
+  height: 58px;
+  padding: 0;
+  place-items: center;
+  background: none;
+  border: 0;
+  border-radius: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+.history-calendar-day b {
+  display: grid;
+  place-items: center;
+  width: var(--diameter);
+  height: var(--diameter);
+  border-radius: 50%;
+  font-size: 16px;
+  font-weight: 600;
+  transition: background-color .15s ease;
+}
+.history-calendar-day[data-status="empty"] b { font-weight: 500; }
+.history-calendar-day[data-status="review"] b { background: var(--amber-100); color: #82521b; }
+.history-calendar-day[data-status="within"] b { background: var(--green-100); color: var(--green-800); }
+.history-calendar-day[data-status="drinks"] b { background: var(--blue-50); color: #326e8d; }
+.history-calendar-day[aria-current="date"] b { box-shadow: inset 0 0 0 1.5px var(--green-700); }
+.history-calendar-day.selected b { background: var(--green-800); color: white; font-weight: 700; }
+.history-calendar-day:focus-visible { outline-offset: -2px; }
+@media (hover: hover) {
+  .history-month-controls button:hover { background: var(--green-100); }
+  .history-calendar-day:not(.selected):hover b { outline: 1px solid var(--green-700); }
+}
+.history-calendar-day > :not(b) {
+  position: absolute;
+  top: calc(50% + var(--offset));
+  left: calc(50% + var(--offset));
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px white;
+}
+.calendar-check { width: 14px; height: 14px; color: #247755; background: white; stroke-width: 3.5; }
+.calendar-drop { width: 13px; height: 13px; color: #326e8d; background: white; fill: var(--blue-50); stroke-width: 2.4; }
+.calendar-review { width: 8px; height: 8px; border-radius: 50%; background: #b76a08; }
+.history-calendar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 22px;
+  padding: 18px 0;
+  color: var(--green-800);
+  font-size: 13px;
+}
+.history-calendar-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.history-recent-trend summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-block: 1px solid var(--border);
+  min-height: 48px;
+  color: var(--green-800);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.history-recent-trend summary::-webkit-details-marker { display: none; }
+.history-recent-trend[open] summary svg { transform: rotate(180deg); }
+.history-recent-trend p { margin: 14px 0; font-size: 14px; line-height: 1.5; }
+.history-recent-trend table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
+.history-recent-trend td, .history-recent-trend th {
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* Daily report */
+.history-report-heading > span { color: var(--green-700); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.history-report-heading h2 { margin: 6px 0; font-size: clamp(24px, 5vw, 29px); line-height: 1.2; letter-spacing: -.025em; }
+.history-report-heading p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.history-nutrition-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 22px 0 18px; }
+.history-nutrition-card { padding: 15px 18px; border-radius: 16px; background: var(--green-50); overflow-wrap: anywhere; }
+.history-nutrition-card > span { display: block; font-size: 13px; font-weight: 700; }
+.history-nutrition-card > strong { display: block; margin-top: 8px; font-size: 22px; line-height: 1.35; }
+.history-nutrition-card > small { display: block; margin-top: 6px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.history-report-progress { height: 6px; margin-top: 12px; overflow: hidden; border-radius: 999px; background: #dce9e1; }
+.history-report-progress > span { display: block; height: 100%; border-radius: inherit; background: var(--green-700); }
+.history-meals-report, .history-food-items { margin-top: 26px; }
+.history-meals-report > header, .history-food-items article {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.history-meals-report h3, .history-food-items h3 { margin: 0 0 10px; font-size: 20px; letter-spacing: -.03em; }
+.history-meals-report > header > span { color: var(--muted); font-size: 13px; }
+.history-meal-report-list { border-block: 1px solid var(--border); }
+.history-meal-report-row {
+  display: grid;
+  grid-template-columns: 34px minmax(80px, 1fr) repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  align-items: center;
+  padding: 16px 0;
+  overflow-wrap: anywhere;
+}
+.history-meal-report-row + .history-meal-report-row { border-top: 1px solid var(--border); }
+.history-meal-report-icon { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--green-700); background: var(--green-100); }
+.history-meal-report-icon svg { width: 18px; height: 18px; }
+.history-meal-report-row strong { display: block; font-size: 14px; }
+.history-meal-report-row small, .history-food-items small { display: block; margin-top: 4px; color: var(--muted); font-size: 13px; }
+.history-food-items article { padding: 12px 0; overflow-wrap: anywhere; }
+.history-food-items button { flex-shrink: 0; }
+.history-report-empty { display: grid; justify-items: center; gap: 6px; padding: 24px; text-align: center; }
+.history-report-empty svg { color: var(--green-700); }
+.history-report-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 24px 0 0;
+  padding: 14px;
+  border-left: 3px solid var(--border-strong);
+  color: var(--green-800);
+  background: var(--green-50);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.history-report-note svg { width: 18px; height: 18px; flex: 0 0 auto; }
+.history-calendar-page .history-privacy, .history-report-panel .field-note {
+  margin-top: 12px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.history-report-panel .fluid-tracker header p { margin: 0; font-size: 14px; line-height: 1.5; }
+.history-report-panel .fluid-tracker header button { flex-shrink: 0; }
+.history-report-panel .fluid-tracker ul:empty { display: none; }
+
+/* Keep the nutrient columns readable even when the sidebar is visible. */
+@container report (min-width: 330px) {
+  .history-nutrition-card:first-child:nth-last-child(odd) {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 12px;
+    align-items: center;
+  }
+  .history-nutrition-card:first-child:nth-last-child(odd) > strong { grid-area: 1 / 2 / 3; margin-top: 0; text-align: right; }
+  .history-nutrition-card:first-child:nth-last-child(odd) .history-report-progress { grid-area: 3 / 1 / 4 / -1; }
+}
+@container report (max-width: 440px) {
+  .history-nutrition-grid { gap: 8px; }
+  .history-nutrition-card { padding: 13px; }
+  .history-nutrition-card > strong { font-size: 20px; }
+  .history-meal-report-row { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 8px; }
+  .history-meal-report-icon { display: none; }
+  .history-meal-report-row > div { grid-column: 1 / -1; }
+  .history-meal-report-row > div > strong { font-size: 16px; }
+  .history-food-items article { align-items: flex-start; }
+  .history-report-panel .fluid-tracker header { flex-wrap: wrap; gap: 10px; }
+}
+@container report (width < 330px) {
+  .history-nutrition-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 1120px) {
+  .history-calendar-page { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 0; }
+  .history-calendar-panel, .history-report-panel { width: 100%; max-width: 680px; padding: 0 12px; }
+  .history-report-panel { border: 0; padding-top: 22px; }
+}
+@media (max-width: 720px) {
+  .history-calendar-panel, .history-report-panel { padding-inline: 0; }
+  .history-month-controls { gap: 0; margin: 15px 0 4px; }
+  .history-month-controls h2 { font-size: 17px; }
+  .history-month-controls span { font-size: 12px; }
+  .history-month-controls .history-today-button { padding: 0 10px; }
+  .history-calendar-grid th { padding: 8px 0; }
+  .history-calendar-day { --diameter: 34px; --offset: 12px; height: 48px; }
+  .history-calendar-legend { padding: 12px 0; gap: 6px 12px; font-size: 12px; }
+}
+@media (forced-colors: active) {
+  .history-calendar-day.selected b { outline: 2px solid Highlight; }
+  .calendar-review { border: 3px solid CanvasText; }
+}

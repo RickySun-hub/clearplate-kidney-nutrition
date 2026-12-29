@@ -1,4 +1,5 @@
-import { joinJournal, journalPatch, jsonbBytes, packJournalPatch, unpackJournalPatch } from './journalStore.js';
+import { splitJournal, joinJournal, journalPatch, jsonbBytes, packJournalPatch, unpackJournalPatch } from './journalStore.js';
+import { immutableJournal, planJournal, visibleOrder } from './journalWindow.js';
 import { samePendingRecord } from './pendingRecord.js';
 
 const conflict = () => Object.assign(new Error('Another device changed this record. Reload the latest version before retrying.'), { code: 'record_conflict' });
@@ -8,7 +9,6 @@ function dayPages(sizes) {
   const pages = [];
   let current = [], bytes = 0;
   for (const [date, size] of Object.entries(sizes)) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isInteger(size) || size < 1 || size > 2000000) unexpected();
     if (current.length && (current.length >= 64 || bytes + size > 1500000)) {
       pages.push(current); current = []; bytes = 0;
     }
@@ -18,7 +18,7 @@ function dayPages(sizes) {
   return pages;
 }
 
-function checkPatch(patch, record, validate) {
+function checkPatch(patch, record, validate, scope) {
   const wire = packJournalPatch(patch);
   const entries = [], dayRecords = {};
   for (const [date, day] of Object.entries(patch.days)) {
@@ -32,7 +32,8 @@ function checkPatch(patch, record, validate) {
   if (jsonbBytes(JSON.stringify(header)) > 2000000) throw Error('The profile is too large to save. Download your draft before editing it.');
   const dates = new Set(Object.keys(record.dayRecords));
   for (const entry of record.entries) dates.add(entry.date);
-  if (record.entries.length > 100000 || dates.size > 36525) throw Error('Journal capacity reached. Download this draft before continuing.');
+  const count = scope ? (patch.order || scope.order).reduce((sum, run) => sum + run[1], 0) : record.entries.length;
+  if (count > 100000 || dates.size + (scope ? Object.keys(scope.remaining).length : 0) > 36525) throw Error('Journal capacity reached. Download this draft before continuing.');
   validate({ profile: record.profile, entries, dayRecords, ...patch.library }, { partitioned: true });
   return wire;
 }
@@ -41,11 +42,38 @@ function checkPatch(patch, record, validate) {
 // journal, and check authorization and revision on every page read.
 export function createJournalClient({ request, account, validate }) {
   let baseline;
-  const rpc = (action, payload = {}) => request('/rest/v1/rpc/journal_action', { method: 'POST', body: { action, payload } });
+  let generation = 0;
+  const rpc = async (action, payload = {}) => {
+    const stamp = generation;
+    const result = await request('/rest/v1/rpc/journal_action', { method: 'POST', body: { action, payload } });
+    if (stamp !== generation) throw Error('Account changed. Please sign in again.');
+    return result;
+  };
   const assertOwner = id => {
     if (!id || account()?.id !== id) throw Error('Account changed. Please sign in again.');
   };
-  async function load(owner, own, retry = true) {
+  async function readDays(actor, owner, version, sizes) {
+    const days = {};
+    for (const dates of dayPages(sizes)) {
+      assertOwner(actor);
+      const page = await rpc('days', { owner, dates, version });
+      assertOwner(actor);
+      if (page?.conflict) throw conflict();
+      if (page?.owner_id !== owner || page.updated_at !== version || !page.days
+        || Object.keys(page.days).length !== dates.length || dates.some(date => !page.days[date])) unexpected();
+      Object.assign(days, unpackJournalPatch(page).days);
+    }
+    return days;
+  }
+
+  function remember(owner_id, updated_at, record, partitioned, scope) {
+    const row = { owner_id, updated_at, record: immutableJournal(record) };
+    if (scope && Object.keys(scope.remaining).length) row.scope = immutableJournal(scope);
+    baseline = { ...row, partitioned };
+    return row;
+  }
+
+  async function load(owner, own, selection, retry = true) {
     const actor = account()?.id;
     assertOwner(actor);
     const header = await rpc(own ? 'own' : 'read', { owner });
@@ -56,35 +84,50 @@ export function createJournalClient({ request, account, validate }) {
       return null;
     }
     if (header.owner_id !== owner || !header.updated_at) unexpected();
-    let record;
+    let record, scope;
     if (header.storageVersion === 2) {
-      if (!header.sizes || !header.order || (own && !header.library)) unexpected();
-      const days = {};
-      for (const dates of dayPages(header.sizes)) {
-        assertOwner(actor);
-        const page = await rpc('days', { owner, dates, version: header.updated_at });
-        assertOwner(actor);
-        if (page?.conflict) {
-          if (retry) return load(owner, own, false);
-          throw conflict();
-        }
-        if (page?.owner_id !== owner || page.updated_at !== header.updated_at || !page.days
-          || Object.keys(page.days).length !== dates.length || dates.some(date => !page.days[date])) unexpected();
-        Object.assign(days, unpackJournalPatch(page).days);
+      if (own && !header.library) unexpected();
+      const { selected, remaining } = planJournal(header.sizes, header.order, selection);
+      let days;
+      try {
+        days = await readDays(actor, owner, header.updated_at, selected);
+      } catch (error) {
+        if (error.code === 'record_conflict' && retry) return load(owner, own, selection, false);
+        throw error;
       }
-      record = joinJournal({ ...header, days, library: own ? header.library : undefined });
+      assertOwner(actor);
+      record = joinJournal({ profile: header.profile, days, order: visibleOrder(header.order, remaining),
+        library: own ? header.library : undefined });
+      if (own) scope = { remaining, order: header.order };
     } else {
       if (!header.record || header.storageVersion != null) unexpected();
       const { profile, entries, dayRecords } = header.record;
       record = own ? header.record : { profile, entries, dayRecords };
     }
     record = validate(record, { partitioned: true });
-    const row = { owner_id: owner, record, updated_at: header.updated_at };
-    if (own) baseline = { ...row, partitioned: header.storageVersion === 2 };
-    return row;
+    if (own) return remember(owner, header.updated_at, record, header.storageVersion === 2, scope);
+    return { owner_id: owner, updated_at: header.updated_at, record };
   }
 
-  async function save(record, version) {
+  // Enlarge only this owner's loaded window, using the exact same revision.
+  // Nothing is published until every requested day has arrived and validated.
+  async function expand(months, version, scope) {
+    const previous = baseline;
+    const owner = account()?.id;
+    assertOwner(owner);
+    if (!scope || previous?.scope !== scope || previous.owner_id !== owner || previous.updated_at !== version) throw conflict();
+    const selected = {}, remaining = {};
+    for (const [date, size] of Object.entries(scope.remaining)) {
+      (months.has(date.slice(0, 7)) ? selected : remaining)[date] = size;
+    }
+    const more = await readDays(owner, owner, version, selected);
+    if (previous !== baseline) throw conflict();
+    const prior = splitJournal(previous.record);
+    const record = joinJournal({ ...prior, days: { ...prior.days, ...more }, order: visibleOrder(scope.order, remaining) });
+    return remember(owner, version, validate(record, { partitioned: true }), true, { remaining, order: scope.order });
+  }
+
+  async function save(record, version, scope) {
     const owner = account()?.id;
     assertOwner(owner);
     if (version != null && (baseline?.owner_id !== owner || baseline.updated_at !== version)) {
@@ -94,8 +137,11 @@ export function createJournalClient({ request, account, validate }) {
         throw conflict();
       }
     }
+    // A stale editor must never diff a partial view against a complete snapshot.
+    if (scope !== baseline?.scope) throw conflict();
     const base = version && baseline?.partitioned ? baseline.record : null;
-    const patch = checkPatch(journalPatch(base, record), record, validate);
+    const patch = checkPatch(journalPatch(base, record, scope), record, validate, scope);
+    immutableJournal(record);
     assertOwner(owner);
     const saved = await rpc('save', { owner, version, patch });
     assertOwner(owner);
@@ -105,16 +151,16 @@ export function createJournalClient({ request, account, validate }) {
       throw conflict();
     }
     if (saved?.owner_id !== owner || saved.storageVersion !== 2 || !saved.updated_at) unexpected();
-    const row = { owner_id: owner, record, updated_at: saved.updated_at };
-    baseline = { ...row, partitioned: true };
-    return row;
+    return remember(owner, saved.updated_at, record, true,
+      scope && { remaining: scope.remaining, order: patch.order || scope.order });
   }
   return {
     usesDailyStorage: () => Boolean(baseline?.partitioned && baseline.owner_id === account()?.id),
-    own: () => load(account()?.id, true),
-    read: id => load(id, false),
+    own: selection => load(account()?.id, true, selection),
+    read: (id, selection) => load(id, false, selection),
     shared: () => rpc('list'),
+    expand,
     save,
-    clear() { baseline = undefined; },
+    clear() { generation++; baseline = undefined; },
   };
 }

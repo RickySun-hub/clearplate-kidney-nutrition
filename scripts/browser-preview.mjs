@@ -32,6 +32,16 @@ try {
     console.log('PASS signed-out production scripts',scripts.map(path => path.split('/').pop()));
     await page.getByRole('navigation',{name:'Public navigation'}).getByText('How it works').click();
     await page.locator('.how-page').waitFor();
+    const images = page.locator('.how-story img');
+    assert.equal(await images.count(), 2);
+    for (const image of await images.all()) {
+      await image.scrollIntoViewIfNeeded();
+      const loaded = await image.evaluate(async img => {
+        await img.decode();
+        return img.currentSrc.endsWith('.webp') && img.naturalWidth > 0 && img.alt.length > 0;
+      });
+      assert.ok(loaded);
+    }
     await page.goBack();
     await page.getByRole('heading',{name:/Recipes for you/}).waitFor();
     await page.locator('.public-account').getByText('Sign in').click();

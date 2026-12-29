@@ -1,14 +1,23 @@
+import { visibleRefresh } from '../utils/visibleRefresh.js';
 import {useEffect,useState} from 'react';
 import { foodReviewUpdateCount } from '../utils/foodReviewUpdates.js';
 import './workspace-navigation.css';
 export default function FoodReviewNotice({client,onOpen}){
  const [status,setStatus]=useState(null),[error,setError]=useState(false);
  useEffect(()=>{
-  let alive=true,running=false;
-  setStatus(null);setError(false);
-  async function refresh(){if(running||document.hidden)return;running=true;try{const next=await client.foodReview('status');if(alive){setStatus(next);setError(false);}}catch{if(alive){setStatus(null);setError(true);}}finally{running=false;}}
-  refresh();const timer=setInterval(refresh,60000);window.addEventListener('focus',refresh);window.addEventListener('food-review-updated',refresh);
-  return()=>{alive=false;clearInterval(timer);window.removeEventListener('focus',refresh);window.removeEventListener('food-review-updated',refresh);};
+  let alive = true;
+  setStatus(null);
+  setError(false);
+  async function refresh() {
+    try {
+      const next = await client.foodReview('status');
+      if (alive) { setStatus(next); setError(false); }
+    } catch {
+      if (alive) { setStatus(null); setError(true); }
+    }
+  }
+  const stop = visibleRefresh(refresh, 60000, { events: ['food-review-updated'] });
+  return () => { alive = false; stop(); };
  },[client]);
  const count=foodReviewUpdateCount(status);
  return <aside className="food-review-entry" aria-label="Food review updates">

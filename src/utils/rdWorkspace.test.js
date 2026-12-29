@@ -60,3 +60,35 @@ test('follow-up counts only this RD pending invitations with a future expiry', (
   const pending = {reader_id:'rd',status:'pending',expires_at:'2026-10-15T00:00:00Z'};
   assert.equal(pendingInvitations([pending, {...pending, reader_id:'other'}, {...pending,status:'revoked'}, {...pending,expires_at:'2026-10-14T11:00:00Z'}, {...pending, expires_at:'invalid'}, {...pending, expires_at:undefined}], 'rd', now).length, 1);
 });
+
+test('date changes ignore late pages, and access removal invalidates a pending export range', async () => {
+  const requests = [];
+  let state, patients = [row('A')];
+  const controller = createPatientReview({
+    shared: async () => patients,
+    invitations: async () => [],
+    read: (id, range) => new Promise(resolve => requests.push({ range, resolve: () => resolve(record(id)) })),
+  }, next => { state = next; });
+  await controller.refresh();
+  const first = controller.open('A');
+  assert.equal(Date.parse(requests[0].range.end) - Date.parse(requests[0].range.start), 6 * 86400000);
+  requests[0].resolve();
+  await first;
+  const pending = controller.changeRange('2025-01-01', '2025-02-01');
+  const final = controller.changeRange('2025-01-17', '2025-01-18');
+  assert.equal(state.changing, true);
+  requests[2].resolve();
+  await final;
+  requests[1].resolve();
+  await pending;
+  assert.equal(state.changing, false);
+  assert.deepEqual(state.range, { start: '2025-01-17', end: '2025-01-18' });
+  const stale = controller.changeRange('2025-03-01', '2025-03-21');
+  patients = [];
+  await controller.refresh();
+  requests[3].resolve();
+  await stale;
+  assert.equal(state.record, null);
+  assert.equal(state.range, null);
+  assert.equal(state.selectedId, null);
+});

@@ -14,7 +14,7 @@ const mealIcons = {
   'Other meals': Apple,
 };
 
-export default function TodayMeals({ entries, recipesById, onAddMeal, onOpenRecipe, onRemove, onReorder, onEdit }) {
+export default function TodayMeals({ recipeDetails, recipeImages, entries, recipesById, onAddMeal, onOpenRecipe, onRemove, onReorder, onEdit }) {
   const [editMode, setEditMode] = useState(false);
   const [dragState, setDragState] = useState(null);
   const dragStateRef = useRef(null);
@@ -119,7 +119,7 @@ export default function TodayMeals({ entries, recipesById, onAddMeal, onOpenReci
                   <span><strong>{formatNutrientCoverage(coverage.sodium, 'mg')}</strong> sodium</span>
                   <span><strong>{formatNutrientCoverage(coverage.protein, 'g')}</strong> protein</span>
                 </div>}
-                {section.name !== 'Other meals' && <button className="meal-group-add" type="button" onClick={() => onAddMeal(section.name)}><Plus size={16} /> Add</button>}
+                {section.name !== 'Other meals' && <button className="meal-group-add" type="button" disabled={!onAddMeal} onClick={() => onAddMeal(section.name)}><Plus size={16} /> Add</button>}
               </header>
 
               <div className="meal-group-list">
@@ -127,6 +127,7 @@ export default function TodayMeals({ entries, recipesById, onAddMeal, onOpenReci
                   <MealRow
                     key={entry.id}
                     meal={entry}
+                    recipeDetails={recipeDetails} recipeImages={recipeImages}
                     recipe={recipesById[entry.recipeId]}
                     editMode={editMode}
                     isDragging={draggedId === entry.id}
@@ -148,7 +149,7 @@ export default function TodayMeals({ entries, recipesById, onAddMeal, onOpenReci
         })}
       </div>
       {!entries.length && !editMode && <p className="meal-empty-note">Your meals will appear here. Start with what you ate today.</p>}
-      <button className="add-another" type="button" onClick={() => onAddMeal(null)}><span><Plus size={20} /></span> Record food</button>
+      <button className="add-another" type="button" disabled={!onAddMeal} onClick={() => onAddMeal(null)}><span><Plus size={20} /></span> Record food</button>
     </section>
   );
 }

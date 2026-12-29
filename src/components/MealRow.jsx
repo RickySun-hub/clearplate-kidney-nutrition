@@ -1,12 +1,12 @@
 import { Clock3, GripVertical, Package, Trash2, Pencil } from "lucide-react";
-import { recipeImages } from "../data/seed";
-import recipeDetails from "../data/recipeDetails.json";
 import { formatAmount, nutritionFor } from "../utils/nutrition";
 import { mealLabel } from '../utils/meals';
 
 export default function MealRow({
   meal,
   recipe,
+  recipeImages = {},
+  recipeDetails = {},
   editMode = false,
   isDragging = false,
   isDropTarget = false,
@@ -18,7 +18,7 @@ export default function MealRow({
   onDragPointerUp,
   onDragPointerCancel,
 }) {
-  const item = (meal.source === "custom" ? meal.customFood : recipe) || { name: 'Unresolved food' };
+  const item = (meal.source === "custom" ? meal.customFood : recipe) || { name: 'Recipe unavailable' };
   const nutrients = nutritionFor(item, meal.servings);
   const image = recipeImages[item.id];
 
@@ -57,7 +57,7 @@ export default function MealRow({
       ) : (
         <div className="meal-row-static">{content}</div>
       )}
-      {onEdit && <button className="icon-button meal-edit" type="button" onClick={() => onEdit(meal)} aria-label={`Edit ${item.name}`}><Pencil size={18} /></button>}
+      {onEdit && (recipe || meal.source === 'custom') && <button className="icon-button meal-edit" type="button" onClick={() => onEdit(meal)} aria-label={`Edit ${item.name}`}><Pencil size={18} /></button>}
       {editMode ? (
         <button className="icon-button meal-menu" type="button" onClick={() => onRemove(meal.id)} aria-label={`Remove ${item.name}`}><Trash2 size={18} strokeWidth={1.8} /></button>
       ) : (

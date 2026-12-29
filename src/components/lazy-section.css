@@ -1,0 +1,15 @@
+.section-error, .section-loading, .catalog-message {
+  color: var(--text);
+  margin: 20px auto;
+  width: min(680px, calc(100% - 32px));
+  padding: 16px 20px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--green-50);
+  line-height: 1.5;
+  font-size: 15px;
+}
+.section-error strong { font-size: 18px; }
+.section-error p, .catalog-message p { margin: 4px 0 12px; }
+.section-error > div { display: flex; gap: 10px; flex-wrap: wrap; }
+.section-error button, .catalog-message button { cursor: pointer; min-height: 44px; }

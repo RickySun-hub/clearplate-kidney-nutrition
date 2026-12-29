@@ -1,3 +1,4 @@
+import { visibleRefresh } from '../utils/visibleRefresh.js';
 import {useEffect,useRef,useState} from 'react';
 import QRCode from 'qrcode';
 import {UserPlus,Mail,QrCode,Copy,Check,X} from 'lucide-react';
@@ -5,7 +6,7 @@ import './care-invitations.css';
 import { KEY, captureCareInvitation } from '../utils/careInvitation.js';
 const expired = i => i.status === 'pending' && Number.isFinite(Date.parse(i.expires_at)) && Date.parse(i.expires_at) <= Date.now();
 const statusLabel=i=>expired(i)?'Expired':i.status==='accepted'?(i.active?'Connected':'Access removed'):i.status==='pending'?'Awaiting acceptance':i.status[0].toUpperCase()+i.status.slice(1);
-export default function CareInvitations({client,account,isRD,onChanged,onConnections,refreshKey=0,initialFormOpen=false}){
+export default function CareInvitations({activePage=true,client,account,isRD,onChanged,onConnections,refreshKey=0,initialFormOpen=false}){
  const [rows,setRows]=useState([]),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
  const [formOpen,setFormOpen]=useState(initialFormOpen),[email,setEmail]=useState(''),[patientName,setPatientName]=useState('');
  const [selected,setSelected]=useState(null),[qr,setQr]=useState(''),[consent,setConsent]=useState(false),[linkId,setLinkId]=useState(captureCareInvitation);
@@ -36,21 +37,13 @@ export default function CareInvitations({client,account,isRD,onChanged,onConnect
      try { await refresh(); }
      catch { if(alive.current){setRefreshError(true);setLoading(false);} }
    };
-   const check=()=>{ if(!working.current && !document.hidden) void load(); };
-   void load();
-   window.addEventListener('online',check);
-   window.addEventListener('focus',check);
-   document.addEventListener('visibilitychange',check);
-   const timer=setInterval(check,15000);
-   return()=>{
+   const stop = visibleRefresh(load, activePage ? 15000 : 60000, { blocked: () => working.current });
+   return () => {
      alive.current=false;
      requestVersion.current++;
-     clearInterval(timer);
-     window.removeEventListener('online',check);
-     window.removeEventListener('focus',check);
-     document.removeEventListener('visibilitychange',check);
+     stop();
    };
- },[client,account.id,refreshKey]);
+ },[client,account.id,refreshKey,activePage]);
  useEffect(()=>{const update=()=>setLinkId(captureCareInvitation());window.addEventListener('hashchange',update);return()=>window.removeEventListener('hashchange',update);},[]);
  useEffect(()=>{let active=true;setQr('');if(link)QRCode.toDataURL(link,{width:240,margin:4,errorCorrectionLevel:'M',color:{dark:'#132a50',light:'#ffffff'}}).then(data=>{if(active)setQr({link,data});}).catch(()=>{if(active)setError('QR code could not be created. Copy the link instead.');});return()=>{active=false;};},[link]);
  async function act(fn){if(working.current)return;working.current=true;setBusy(true);setError('');setNotice('');try{await fn();}catch(e){if(alive.current)setError(e.message||'Please try again.');}finally{working.current=false;if(alive.current)setBusy(false);}}

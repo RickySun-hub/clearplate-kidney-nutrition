@@ -1,13 +1,12 @@
 import { NUTRIENTS } from '../utils/nutrientCatalog.js';
 import { useMemo, useState } from 'react';
 import { ArrowUpRight, BookOpen, Plus } from 'lucide-react';
-import { recipeImages } from '../data/seed.js';
 import recipeMetadata from '../data/recipeMetadata.json';
 import { formatAmount } from '../utils/nutrition.js';
 import { getMealIdeas } from '../utils/mealIdeas.js';
 import './meal-ideas.css';
 
-export default function MealIdeas({ recipes, recipeDetails, profile, coverage, upper, onOpenRecipe, onRecord }) {
+export default function MealIdeas({ recipeImages = {}, recipes, recipeDetails, profile, coverage, upper, onOpenRecipe, onRecord }) {
   const [useToday, setUseToday] = useState(false);
   const filtered = useToday && coverage?.sodium.itemCount > 0;
   const result = useMemo(() => getMealIdeas({
