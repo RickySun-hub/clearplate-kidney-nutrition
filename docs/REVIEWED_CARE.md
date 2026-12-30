@@ -35,7 +35,9 @@ A signed-in user can submit at most 20 new labels in a rolling day. The reviewer
 
 ### Paged submissions
 
-The additive `food_review_pagination` migration installs `public.food_review_page(jsonb)` and its private implementation. It leaves the existing status, photo and decision functions in place. The page size is 50 and the cursor contains the exact update time and ID of the last returned row. Requests recheck the signed-in account and reviewer role. Personal replies appear before assigned work. A reviewer cannot decide their own submission.
+The additive `food_review_pagination` migration installs `public.food_review_page(jsonb)` and its private implementation. It leaves the existing status, photo and decision functions in place. The page size is 50 and the cursor contains the exact update time and ID of the last returned row. Requests recheck the signed-in account and reviewer role. Personal replies appear before assigned work. A reviewer cannot decide their own submission in the paged workspace.
+
+The same read RPC handles the notification counts (no rows) and a separate single-photo request with the current submission version. A photo is readable by its owner or by a qualified reviewer of an open submission. On installations with the earlier active-assignment function, the page, counts and photo require its approval in addition to an approved dietitian application. This keeps inactive assignments out of every review queue. Submission and decision writes still use the original action RPC.
 
 Before applying, verify the target, the earlier food review migration and the absence of both new functions. Run the SQL tests and the rollback rehearsal on an isolated database. The client falls back to a labeled limited list only if the page function is missing from the REST schema. Access failures do not use this fallback. After installation, confirm both signatures, execution grants and the schema refresh. To revert, switch back to the prior frontend and run [the scoped rollback](../supabase/rollback/food_review_pagination.sql). It removes the two new functions and refreshes the schema cache. It leaves existing tables and decisions intact.
 

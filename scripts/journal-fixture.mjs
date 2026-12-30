@@ -111,6 +111,8 @@ async function setup({ daily = false } = {}) {
       state.revision = body.updated_at;
       return ok([{ ...body, owner_id: owner }]);
     }
+    if (path.endsWith('/food_review_page') && request.postDataJSON().payload.queue === 'status')
+      return ok({ reviewer: false, needsInfo: 0, reviewed: 0, pending: 0 });
     if (path.endsWith('/food_review_page')) return ok({ reviewer: false, queue: 'mine', counts: { mine:0, reply:0, reviewed:0 }, rows:[], next:null });
     if (path.endsWith('/food_review_action')) return ok(request.postDataJSON().action === 'status' ? { reviewer: false } : []);
     if (path.endsWith('/care_invitation_action') || path.endsWith('/care_grants')) return ok([]);

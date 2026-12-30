@@ -83,4 +83,60 @@ begin
     if cardinality(seen)<>n then raise exception 'Incomplete page at %',n; end if;
   end loop;
 end $$;
+-- Exercise the earlier enabled-assignment check in this disposable DB only.
+-- A disabled assignment must block staff counts, lists and photos even for
+-- an approved RD, without taking away their own submission.
+create function renalsync_private.food_reviewer_active(uid uuid)
+returns boolean language sql stable set search_path='' as $$
+  select current_setting('fixture.assigned',true)='yes'
+$$;
+update renalsync_private.food_submissions set photo='data:image/png;base64,QQ=='
+where owner_id='a4000000-1111-4111-8111-111111111111' and food->>'name'='Sample 101';
+set local role authenticated;
+do $$
+declare
+  reviewer text := '{"sub":"a4000000-1111-4111-8111-111111111112"}';
+  owner text := '{"sub":"a4000000-1111-4111-8111-111111111111"}';
+  other_user text := '{"sub":"a4000000-1111-4111-8111-111111111113"}';
+  page jsonb; row_data jsonb; photo jsonb; summary jsonb;
+begin
+  perform set_config('request.jwt.claims',reviewer,true);
+  perform set_config('fixture.assigned','yes',true);
+  page := public.food_review_page('{"queue":"pending"}');
+  summary := public.food_review_page('{"queue":"status"}');
+  if (summary->>'pending')::int<>401 or (summary->>'needsInfo')::int<>1
+    or summary ? 'rows' or summary->>'reviewer'<>'true' then raise exception 'Miscounted review badge'; end if;
+  -- Locate the image through its owner without depending on the queue order.
+  perform set_config('request.jwt.claims',owner,true);
+  page := public.food_review_page('{"queue":"mine"}');
+  loop
+    select x into row_data from jsonb_array_elements(page->'rows') x where x->>'hasPhoto'='true';
+    exit when row_data is not null or page->'next'='null';
+    page := public.food_review_page(jsonb_build_object('queue','mine','after',page->'next'));
+  end loop;
+  if row_data is null or row_data ? 'photo' then raise exception 'Photo included or marker missing'; end if;
+  photo := jsonb_build_object('queue','photo','id',row_data->'id','version',row_data->'version');
+  if public.food_review_page(photo)->>'photo' is distinct from 'data:image/png;base64,QQ==' then
+    raise exception 'Owner photo missing'; end if;
+  perform set_config('request.jwt.claims',other_user,true);
+  begin
+    perform public.food_review_page(photo);raise exception 'Unrelated photo available';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claims',reviewer,true);
+  if public.food_review_page(photo)->>'photo' is distinct from 'data:image/png;base64,QQ==' then
+    raise exception 'Reviewer photo missing'; end if;
+  begin
+    perform public.food_review_page(photo||'{"version":9}'::jsonb);raise exception 'Wrong photo version';
+  exception when insufficient_privilege then null; end;
+  perform set_config('fixture.assigned','no',true);
+  summary := public.food_review_page('{"queue":"status"}');
+  if summary->>'reviewer'<>'false' or summary->>'pending'<>'0' or summary->>'needsInfo'<>'1'
+    then raise exception 'Inactive reviewer status'; end if;
+  begin
+    perform public.food_review_page('{"queue":"waiting"}');raise exception 'Inactive staff queue';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.food_review_page(photo);raise exception 'Inactive staff photo';
+  exception when insufficient_privilege then null; end;
+end $$;
 rollback;

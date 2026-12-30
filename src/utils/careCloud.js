@@ -200,7 +200,18 @@ export function createCareCloud(config, fetcher = fetch) {
     storageKey,
     forgetSession: () => { generation++; session = null; journal?.clear(); },
     async foodReview(action, payload = {}) {
-      if (action === 'page') return request('/rest/v1/rpc/food_review_page', { method: 'POST', body: { payload } });
+      if (action === 'page' || action === 'status' || action === 'photo') {
+        const read = action === 'page' ? payload : action === 'photo'
+          ? { queue: 'photo', id: payload.id, version: payload.version }
+          : { queue: 'status' };
+        try {
+          return await request('/rest/v1/rpc/food_review_page', { method: 'POST', body: { payload: read } });
+        } catch (error) {
+          // Before the page migration, only a missing RPC permits the old
+          // read path. Never retry permissions, network errors or decisions.
+          if (action === 'page' || error.code !== 'page_unavailable') throw error;
+        }
+      }
       if (!['status', 'search', 'list', 'photo', 'submit', 'approve', 'needs-info', 'reject', 'merge'].includes(action)) throw new Error('Invalid food review action.');
       return request('/rest/v1/rpc/food_review_action', { method: 'POST', body: { action, payload } });
     },

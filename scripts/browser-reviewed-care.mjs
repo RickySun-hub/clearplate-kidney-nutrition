@@ -193,6 +193,23 @@ try{
  await btn(rd,'Open submission').click();
  await rd.locator('img.label-photo-preview').waitFor();
  assert.equal(await btn(rd,'Remove photo').count(),0);
+ await rd.getByLabel('Review note',{exact:true}).fill('Confirm serving description');
+ await btn(rd,'Request more information').click();
+ await btn(rd,'Waiting for a reply (1)').waitFor();
+ await btn(patient,'Refresh').click();
+ await btn(patient,'Needs my reply (1)').click();
+ await btn(patient,'Open submission').click();
+ await form.locator('img.label-photo-preview').waitFor();
+ assert.equal(await btn(patient,'Approve for library').count(),0);
+ await form.getByLabel('Nutrition basis / serving size').fill('1 cup prepared');
+ await btn(patient,'Submit for review').click();
+ await btn(patient,'Needs my reply (0)').waitFor();
+ await btn(rd,'Refresh').click();
+ await btn(rd,'To review (1)').click();
+ await btn(rd,'Open submission').click();
+ await rd.locator('img.label-photo-preview').waitFor();
+ assert.equal(await rd.getByLabel('Nutrition basis / serving size').inputValue(),'1 cup prepared');
+ console.log('PASS label clarification, photo retained, owner reply and return to review');
  await rd.getByLabel('Review note',{exact:true}).fill('Verified synthetic label');
  await btn(rd,'Approve for library').click();
  await rd.getByText(/Review saved/).waitFor();
@@ -204,6 +221,23 @@ try{
    await page.locator('.food-review-workspace li strong').filter({hasText:'Sample grain'}).waitFor();
  }
  assert.equal(await btn(rd,'Log this food').count(),0);
+ for(const [label,decision,status] of [['Duplicate grain','Merge with existing','merged'],['Unclear grain','Reject','rejected']]){
+   await form.getByLabel('Food name',{exact:true}).fill(label);
+   await form.getByLabel('Nutrition basis / serving size').fill('1 cup');
+   await btn(patient,'Submit for review').click();
+   await form.getByText(label,{exact:true}).waitFor();
+   await btn(rd,'Refresh').click();
+   await btn(rd,'Open submission').click();
+   if(status==='merged')await btn(rd,'Use as merge target').click();
+   await rd.getByLabel('Review note',{exact:true}).fill(label);
+   await btn(rd,decision).click();
+   await btn(rd,'To review (0)').waitFor();
+   await btn(patient,'Refresh').click();
+   await form.getByText(status+' · '+label,{exact:true}).waitFor();
+ }
+ await btn(patient,'Reviewed (3)').click();
+ assert.equal(await form.locator('article').count(),3);
+ console.log('PASS duplicate merge and rejection visible to submitter');
  await btn(patient,'Log this food').click();
  await patient.getByLabel('Servings eaten').fill('0.5');
  await btn(patient,'Confirm and record food').click();

@@ -248,7 +248,7 @@ try {
     }
     await page.waitForLoadState('networkidle');
     counting = false;
-    assert.deepEqual(calls, { care_grants: 4, care_invitation_action: 1, food_review_action: 1 });
+    assert.deepEqual(calls, { care_grants: 4, care_invitation_action: 1, food_review_page: 1 });
     await state.close();
     console.log('PASS visible idle minute, four access checks and two notification requests');
   }

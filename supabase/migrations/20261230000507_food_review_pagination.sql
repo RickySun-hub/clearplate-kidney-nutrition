@@ -1,5 +1,6 @@
 -- Additive, read-only companion to food_review_action. Old clients still use
--- list/status. Never include owner identifiers, reviewers or images in pages.
+-- list/status. Pages omit owner identifiers, reviewers and photos. Only a
+-- separate, version-checked request can read a single label photo.
 create function renalsync_private.food_review_page(payload jsonb)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare
@@ -10,16 +11,29 @@ declare
   cursor_id uuid := (payload->'after'->>'id')::uuid;
   counts jsonb;
   items jsonb;
+  image text;
 begin
   if actor is null then raise exception 'Authentication required' using errcode='42501'; end if;
   if jsonb_typeof(payload) is distinct from 'object'
-    or queue not in ('auto','mine','reply','reviewed','pending','waiting')
+    or queue not in ('auto','mine','reply','reviewed','pending','waiting','status','photo')
     or (cursor_at is null) <> (cursor_id is null)
-    or (queue='auto' and cursor_at is not null) then
+    or (queue in ('auto','photo','status') and cursor_at is not null) then
     raise exception 'Invalid page' using errcode='22023';
   end if;
   reviewer := exists(select from renalsync_private.food_reviewers where user_id=actor)
     and renalsync_private.approved_rd(actor);
+  -- Earlier installations additionally bind assignments to the current,
+  -- confirmed email and an enabled account. Respect both sets of checks.
+  if reviewer and pg_catalog.to_regprocedure('renalsync_private.food_reviewer_active(uuid)') is not null then
+    reviewer := coalesce(renalsync_private.food_reviewer_active(actor),false);
+  end if;
+  if queue='photo' then
+    select s.photo into image from renalsync_private.food_submissions s
+      where s.id=(payload->>'id')::uuid and s.version=(payload->>'version')::integer
+        and (s.owner_id=actor or (reviewer and s.status in ('pending','needs-info')));
+    if not found then raise exception 'Submission unavailable' using errcode='42501'; end if;
+    return jsonb_build_object('photo',coalesce(image,''));
+  end if;
   if queue in ('pending','waiting') and not reviewer then
     raise exception 'Reviewer required' using errcode='42501';
   end if;
@@ -31,6 +45,12 @@ begin
     'waiting',count(*) filter(where owner_id<>actor and status='needs-info'))
   into counts from renalsync_private.food_submissions
   where owner_id=actor or (reviewer and status in ('pending','needs-info'));
+  -- The notification badge counts exactly the same independent work as
+  -- the two assigned queues, including submissions waiting on their owner.
+  if queue='status' then
+    return jsonb_build_object('reviewer',reviewer,'needsInfo',counts->'reply','reviewed',counts->'reviewed',
+      'pending',(counts->>'pending')::bigint+(counts->>'waiting')::bigint);
+  end if;
   if queue='auto' then
     queue := case when (counts->>'reply')::bigint>0 then 'reply'
       when reviewer and (counts->>'pending')::bigint>0 then 'pending'
@@ -46,7 +66,7 @@ begin
     hit.updated_at desc, hit.id asc),'[]'::jsonb) into items
   from (
     select s.id,s.version,s.food,s.status,s.review_note,s.catalog_id,s.updated_at,
-      (s.photo<>'') as "hasPhoto"
+      (coalesce(s.photo,'')<>'') as "hasPhoto"
     from renalsync_private.food_submissions s
     where case queue
       when 'mine' then s.owner_id=actor

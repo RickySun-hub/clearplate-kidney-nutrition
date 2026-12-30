@@ -349,3 +349,38 @@ test('a converted marker cannot be mistaken for an empty legacy journal if the f
   assert.equal(writes.length,1);
   assert.deepEqual(writes[0].patch,{days:{}});
 });
+
+test('food review badges and one versioned photo use page reads, and decisions keep their write endpoint', async () => {
+  const { client, calls } = fakeCloud();
+  await client.signIn('person@example.test', 'example-password');
+  await client.foodReview('status');
+  await client.foodReview('photo', { id: 'sample', version: 2, ignored: 'unrelated' });
+  await client.foodReview('reject', { id: 'sample', version: 2, reason: 'Synthetic label' });
+  assert.deepEqual(calls.slice(2).map(call => [new URL(call.url).pathname, JSON.parse(call.body)]), [
+    ['/rest/v1/rpc/food_review_page', { payload: { queue: 'status' } }],
+    ['/rest/v1/rpc/food_review_page', { payload: { queue: 'photo', id: 'sample', version: 2 } }],
+    ['/rest/v1/rpc/food_review_action', { action: 'reject', payload: { id: 'sample', version: 2, reason: 'Synthetic label' } }],
+  ]);
+});
+
+test('food review reads only use the legacy endpoint when paging is absent', async () => {
+  const legacy = [];
+  let missing = true;
+  const client = createCareCloud(config, async (url, options) => {
+    if (url.includes('/token?')) return Response.json({ access_token: 'test', expires_in: 3600 });
+    if (url.endsWith('/user')) return Response.json({ id: owner });
+    if (url.endsWith('/food_review_page')) return missing
+      ? Response.json({ code: 'PGRST202' }, { status: 404 })
+      : Response.json({ code: '42501' }, { status: 403 });
+    legacy.push(JSON.parse(options.body).action);
+    return Response.json({ reviewer: false });
+  });
+  await client.signIn('person@example.test', 'example-password');
+  await client.foodReview('status');
+  await client.foodReview('photo', { id: 'sample', version: 1 });
+  await assert.rejects(client.foodReview('page'), { code: 'page_unavailable' });
+  missing = false;
+  await assert.rejects(client.foodReview('status'));
+  await assert.rejects(client.foodReview('photo', { id: 'sample', version: 1 }));
+  assert.deepEqual(legacy, ['status', 'photo']);
+});
