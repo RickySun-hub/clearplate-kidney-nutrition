@@ -41,6 +41,14 @@ The same read RPC handles the notification counts (no rows) and a separate singl
 
 Before applying, verify the target, the earlier food review migration and the absence of both new functions. Run the SQL tests and the rollback rehearsal on an isolated database. The client falls back to a labeled limited list only if the page function is missing from the REST schema. Access failures do not use this fallback. After installation, confirm both signatures, execution grants and the schema refresh. To revert, switch back to the prior frontend and run [the scoped rollback](../supabase/rollback/food_review_pagination.sql). It removes the two new functions and refreshes the schema cache. It leaves existing tables and decisions intact.
 
+### Independent food review
+
+The write RPC checks the signed-in reviewer against the locked submission owner before any approval, rejection, merge or request for more information. A reviewer can still submit a label and respond to another reviewer's request. Filtering the queue is a separate UI measure.
+
+The `food_review_independence` migration updates only the older private decision function. The current single-function schema already contains this check and is left unchanged. The migration checks the expected function body before and after the edit. If it reports a different version, stop and compare the installed implementation before proceeding. Preserve the current function definition and grants before applying.
+
+Run `pnpm test:sql` in the disposable test environment. The independence regression uses two qualified reviewers, valid versions and a real merge target, then checks both directions of independent review. For an older installation also rehearse the migration and its [scoped rollback](../supabase/rollback/food_review_independence.sql) on a restored copy. Rolling back on that installation removes the additional write guard, so pause review decisions until the guard is restored. The rollback does not remove the existing guard on a current single-function installation.
+
 ### Local reports
 
 The JSON exporter and preview share limits of 10,000 items and 5 MiB in UTF-8. Ordinary reports retain version 1. If repeated patient conversations would exceed the byte limit, version 2 stores each distinct conversation once and uses zero-based references from foods and meal reviews. The current viewer accepts both versions. For an older viewer, shorten the reporting period or omit conversations. Conversations remain opt-in. If neither encoding fits, no JSON file is downloaded. Choose a shorter range or turn off conversations before trying again.
